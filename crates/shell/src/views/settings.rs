@@ -28,6 +28,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
+        Page::Tiling => (g::WINDOW, tr("Tiling")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -433,6 +434,21 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.by_click",
             "switcher.this_screen",
         ],
+        Page::Tiling => &[
+            "tiling.enabled",
+            "tiling.inner_gap",
+            "tiling.outer_gap",
+            "tiling.corners",
+            "tiling.active_border",
+            "tiling.active_border_colour",
+            "tiling.inactive_border_colour",
+            "tiling.lock_borders",
+            "tiling.border_grab",
+            "tiling.resize_step",
+            "tiling.focus_follows_mouse",
+            "tiling.warp_cursor",
+            "tiling.hide_cursor_on_key",
+        ],
         Page::Home => &[
             "home.media",
             "home.timer",
@@ -511,6 +527,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Bar => bar(l),
         Page::Islands => islands(l),
         Page::Apps => apps(l),
+        Page::Tiling => tiling(l),
         Page::Home => home(l),
         Page::Quick => quick(l),
         Page::Search => search(l),
@@ -951,6 +968,8 @@ fn apps(l: &mut List) {
     l.toggle(tr("Round off square icons"), "", cfg.bar.round_icons, |c| c.bar.round_icons ^= true);
     l.pick(tr("Marks under open apps"), "", picks!(cfg.bar.marks, bar.marks; tr("Dots") => Marks::Dots, tr("Lines") => Marks::Lines, tr("Off") => Marks::None));
     switcher(l);
+    l.section(tr("Tiling"));
+    l.button(tr("Window tiling"), tr("Gaps, corners, borders, and Dwindle layout"), tr("Open"), Act::Open(What::Settings(Page::Tiling)));
     // Those that were chosen stay in the list while they are closed, or they could not be switched off.
     let closed = cfg.bar.always_show.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, None));
     let apps: Vec<_> = st.left_out.iter().map(|(id, why)| (id, Some(*why))).chain(closed).collect();
@@ -966,6 +985,114 @@ fn apps(l: &mut List) {
             None => "",
         };
         l.switch(&st.app_name(id), sub, on, Act::Set(Rc::new(move |c| if on { c.bar.always_show.retain(|x| *x != k) } else { c.bar.always_show.push(k.clone()) })));
+    }
+}
+
+fn tiling(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    let t = &cfg.tiling;
+    l.section(tr("Tiling"));
+    l.toggle(tr("Window tiling (Dwindle)"), tr("Automatically arrange windows in a BSP grid; off uses regular Windows management"), t.enabled, |c| c.tiling.enabled ^= true);
+    l.section(tr("Gaps and layout"));
+    l.amount(tr("Inner gap"), &format!("{} px", t.inner_gap), t.inner_gap as f32 / Tiling::INNER_MAX as f32, Slide::TileInnerGap);
+    l.amount(tr("Outer gap"), &format!("{} px", t.outer_gap), t.outer_gap as f32 / Tiling::OUTER_MAX as f32, Slide::TileOuterGap);
+    l.amount(
+        tr("Resize step"),
+        &format!("{}%", t.resize_step),
+        (t.resize_step.saturating_sub(Tiling::STEP_MIN)) as f32 / (Tiling::STEP_MAX - Tiling::STEP_MIN) as f32,
+        Slide::TileResizeStep,
+    );
+    l.section(tr("Window appearance"));
+    l.pick(
+        tr("Window corners"),
+        tr("Corner rounding applied via Windows 11 DWM"),
+        picks!(t.corners, tiling.corners; tr("Default") => TileCorners::Default, tr("Square") => TileCorners::Square, tr("Small") => TileCorners::Small, tr("Round") => TileCorners::Round),
+    );
+    l.toggle(tr("Custom window borders"), tr("Set active and inactive border colours on tiled windows"), t.active_border, |c| c.tiling.active_border ^= true);
+    if t.active_border {
+        border_swatches(l, tr("Active border colour"), tr("A = Smooth accent · ∅ = Hidden · W = Windows default"), &t.active_border_colour, true);
+        border_swatches(l, tr("Inactive border colour"), tr("W = Windows default · ∅ = Hidden · S = Subtle accent"), &t.inactive_border_colour, false);
+    }
+    l.section(tr("Focus and borders"));
+    l.toggle(
+        tr("Focus follows mouse"),
+        tr("Hovering over a tiled window automatically focuses it"),
+        t.focus_follows_mouse,
+        |c| c.tiling.focus_follows_mouse ^= true,
+    );
+    l.toggle(
+        tr("Warp mouse on focus"),
+        tr("Center the cursor on the window when switching or swapping with the keyboard"),
+        t.warp_cursor,
+        |c| c.tiling.warp_cursor ^= true,
+    );
+    l.toggle(
+        tr("Hide cursor on keyboard focus"),
+        tr("Hide the mouse pointer after switching windows with the keyboard until you move it again"),
+        t.hide_cursor_on_key,
+        |c| c.tiling.hide_cursor_on_key ^= true,
+    );
+    l.toggle(tr("Lock window borders"), tr("Block plain mouse edge dragging on tiled windows; use Alt + Right-drag instead"), t.lock_borders, |c| c.tiling.lock_borders ^= true);
+    if t.lock_borders {
+        l.amount(
+            tr("Locked edge width"),
+            &format!("{} px", t.border_grab),
+            (t.border_grab.saturating_sub(Tiling::GRAB_MIN)) as f32 / (Tiling::GRAB_MAX - Tiling::GRAB_MIN) as f32,
+            Slide::TileBorderGrab,
+        );
+    }
+    l.section(tr("Shortcuts"));
+    l.button(tr("Rebind tiling shortcuts"), tr("Customize Alt keybindings for focus, swap, resize, float, and toggle"), tr("Open"), Act::Open(What::Settings(Page::Keys)));
+    l.button(tr("Search all shortcuts"), &format!("Press Alt + {} anywhere to search", t.keys.shortcuts), tr("Open"), Act::Open(What::Shortcuts));
+}
+
+fn border_swatches(l: &mut List, title: &str, sub: &str, current: &str, active: bool) {
+    let st = l.ui.st;
+    let cur = current.to_string();
+    let choices: &[&str] = if active {
+        &["", "off", "default", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"]
+    } else {
+        &["default", "off", "subtle", "#313244", "#45475a", "#585b70", "#7aa2f7", "#a78bfa", "#f472b6", "#4ade80", "#2dd4bf", "#ffffff"]
+    };
+    let width = choices.len() as f32 * 29.0 + 2.0;
+    let Some(q) = l.row(title, sub, width) else { return };
+    let c = l.ui.c;
+    let mut x = q.right();
+    for hex in choices.iter().rev() {
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        x -= 29.0;
+        let (col, letter, fg) = match *hex {
+            "" => (st.accent, "A", smooth_core::color::rgb(0x101014)),
+            "off" => (c.track, "∅", c.dim),
+            "default" => (c.well, "W", c.text),
+            "subtle" => (st.accent.mix(smooth_core::color::rgb(0x1e1e2e), 0.65), "S", smooth_core::color::rgb(0xffffff)),
+            _ => (smooth_core::color::Color::parse(hex).unwrap_or(st.accent), "", smooth_core::color::rgb(0x101014)),
+        };
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if *hex == "#ffffff" || *hex == "off" || *hex == "default" {
+            l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
+        }
+        if !letter.is_empty() {
+            l.ui.center(letter, r, 11.0, 600, fg);
+        }
+        if *hex == cur {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        }
+        let v = hex.to_string();
+        let name = match *hex {
+            "" => tr("Accent"),
+            "off" => tr("Off"),
+            "default" => tr("Default"),
+            "subtle" => tr("Subtle"),
+            _ => hex,
+        };
+        let act = if active {
+            Act::Set(Rc::new(move |cfg| cfg.tiling.active_border_colour = v.clone()))
+        } else {
+            Act::Set(Rc::new(move |cfg| cfg.tiling.inactive_border_colour = v.clone()))
+        };
+        l.ui.spot(r, name, 13.0, act).role = Role::Radio(*hex == cur);
     }
 }
 
@@ -1166,8 +1293,61 @@ fn keys(l: &mut List) {
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
+    let tk = &cfg.tiling.keys;
+    l.section(tr("Tiling shortcuts"));
+    l.toggle(tr("Window tiling"), tr("Off uses regular Windows window management"), cfg.tiling.enabled, |c| c.tiling.enabled ^= true);
+    l.note(tr("Click a binding and press a new key. Press Esc to cancel."));
+    for bind in TileBind::ALL {
+        let (title, sub) = match bind {
+            TileBind::Left => (tr("Focus left"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Down => (tr("Focus down"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Up => (tr("Focus up"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Right => (tr("Focus right"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Close => (tr("Close window"), tr("Closes the focused window")),
+            TileBind::Float => (tr("Toggle floating"), tr("Floats or re-tiles the focused window")),
+            TileBind::Monocle => (tr("Toggle monocle"), tr("Expands the focused tile to fill the work area")),
+            TileBind::ToggleSplit => (tr("Flip split direction"), tr("Switches between horizontal and vertical splits")),
+            TileBind::Retile => (tr("Retile desktop"), tr("Re-syncs and animates all tiled windows")),
+            TileBind::Shortcuts => (tr("Keyboard shortcuts search"), tr("Opens the searchable shortcuts overlay")),
+            TileBind::ToggleTiling => (tr("Toggle window tiling"), tr("Turn tiling on or off (works even while tiling is off)")),
+        };
+        let active = st.rebinding == Some(bind);
+        let label = if active { tr("Press a key…").to_string() } else { format!("Alt + {}", tk.get(bind)) };
+        let w = l.ui.p.measure(&label, 13.0, 600) + 32.0;
+        if let Some(q) = l.row(title, sub, w) {
+            l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, &label, if active { Kind::Primary } else { Kind::Normal }, Act::Rebind(bind));
+        }
+    }
+    l.button(
+        tr("Reset tiling shortcuts"),
+        tr("Restore default Alt + HJKL / Q / F / M / V / R / / / T bindings"),
+        tr("Reset"),
+        Act::Set(Rc::new(|c| c.tiling.keys = TilingKeys::default())),
+    );
     l.section(tr("All shortcuts"));
+    let search_sub = format!("Press Alt + {} anywhere to search Smooth and tiling shortcuts", tk.shortcuts);
+    l.button(tr("Search all shortcuts"), &search_sub, tr("Open"), Act::Open(What::Shortcuts));
+    let focus_k = format!("Alt + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let swap_k = format!("Alt + Shift + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let resize_k = format!("Alt + Ctrl + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let close_k = format!("Alt + {}", tk.close);
+    let float_k = format!("Alt + {}", tk.float);
+    let monocle_k = format!("Alt + {}", tk.monocle);
+    let split_k = format!("Alt + {}", tk.toggle_split);
+    let retile_k = format!("Alt + {}", tk.retile);
+    let shortcuts_k = format!("Alt + {}", tk.shortcuts);
+    let toggle_k = format!("Alt + {}", tk.toggle_tiling);
     for (k, t) in [
+        (shortcuts_k.as_str(), tr("Keyboard shortcuts")),
+        (toggle_k.as_str(), tr("Toggle window tiling")),
+        (focus_k.as_str(), tr("Focus tiled window")),
+        (swap_k.as_str(), tr("Swap tiled window")),
+        (resize_k.as_str(), tr("Resize split")),
+        (float_k.as_str(), tr("Toggle floating")),
+        (monocle_k.as_str(), tr("Toggle monocle")),
+        (split_k.as_str(), tr("Flip split direction")),
+        (retile_k.as_str(), tr("Retile desktop")),
+        (close_k.as_str(), tr("Close focused window")),
         ("Win", tr("Start and search")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),

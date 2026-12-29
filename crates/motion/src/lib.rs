@@ -183,6 +183,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// Tiled windows gliding to their new places.
+    pub fn tile(&self) -> Option<Spring> {
+        self.spring(18.0, 0.86)
+    }
     /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
     pub fn verse(&self) -> (Option<Spring>, Duration) {
         (self.spring(11.0, 0.85), self.time(240.0))
@@ -352,5 +356,20 @@ mod tests {
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
+    }
+
+    #[test]
+    fn tile_spring_respects_motion_settings() {
+        let reduced = Motion { reduced: true, ..Default::default() };
+        assert!(reduced.tile().is_none());
+        let calm = Motion { style: Style::Calm, ..Default::default() };
+        assert_eq!(calm.tile().unwrap().zeta, 1.0);
+        assert_eq!(calm.tile().unwrap().overshoot(), 0.0);
+        let springy = Motion { style: Style::Springy, speed: Speed::Normal, ..Default::default() };
+        let relaxed = Motion { style: Style::Springy, speed: Speed::Relaxed, ..Default::default() };
+        let snappy = Motion { style: Style::Springy, speed: Speed::Snappy, ..Default::default() };
+        assert!(springy.tile().unwrap().zeta < 1.0);
+        assert!(relaxed.tile().unwrap().omega < springy.tile().unwrap().omega);
+        assert!(snappy.tile().unwrap().omega > springy.tile().unwrap().omega);
     }
 }

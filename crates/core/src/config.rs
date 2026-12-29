@@ -333,6 +333,264 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    pub tiling: Tiling,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileBind {
+    Left,
+    Right,
+    Up,
+    Down,
+    Close,
+    Float,
+    Monocle,
+    ToggleSplit,
+    Retile,
+    Shortcuts,
+    ToggleTiling,
+}
+
+impl TileBind {
+    pub const ALL: [Self; 11] = [
+        Self::Left,
+        Self::Down,
+        Self::Up,
+        Self::Right,
+        Self::Close,
+        Self::Float,
+        Self::Monocle,
+        Self::ToggleSplit,
+        Self::Retile,
+        Self::Shortcuts,
+        Self::ToggleTiling,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TilingKeys {
+    pub left: String,
+    pub right: String,
+    pub up: String,
+    pub down: String,
+    pub close: String,
+    pub float: String,
+    pub monocle: String,
+    pub toggle_split: String,
+    pub retile: String,
+    pub shortcuts: String,
+    pub toggle_tiling: String,
+}
+
+impl Default for TilingKeys {
+    fn default() -> Self {
+        Self {
+            left: "H".into(),
+            right: "L".into(),
+            up: "K".into(),
+            down: "J".into(),
+            close: "Q".into(),
+            float: "F".into(),
+            monocle: "M".into(),
+            toggle_split: "V".into(),
+            retile: "R".into(),
+            shortcuts: "/".into(),
+            toggle_tiling: "T".into(),
+        }
+    }
+}
+
+impl TilingKeys {
+    pub fn get(&self, b: TileBind) -> &str {
+        match b {
+            TileBind::Left => &self.left,
+            TileBind::Right => &self.right,
+            TileBind::Up => &self.up,
+            TileBind::Down => &self.down,
+            TileBind::Close => &self.close,
+            TileBind::Float => &self.float,
+            TileBind::Monocle => &self.monocle,
+            TileBind::ToggleSplit => &self.toggle_split,
+            TileBind::Retile => &self.retile,
+            TileBind::Shortcuts => &self.shortcuts,
+            TileBind::ToggleTiling => &self.toggle_tiling,
+        }
+    }
+
+    pub fn set(&mut self, b: TileBind, key: String) {
+        let slot = match b {
+            TileBind::Left => &mut self.left,
+            TileBind::Right => &mut self.right,
+            TileBind::Up => &mut self.up,
+            TileBind::Down => &mut self.down,
+            TileBind::Close => &mut self.close,
+            TileBind::Float => &mut self.float,
+            TileBind::Monocle => &mut self.monocle,
+            TileBind::ToggleSplit => &mut self.toggle_split,
+            TileBind::Retile => &mut self.retile,
+            TileBind::Shortcuts => &mut self.shortcuts,
+            TileBind::ToggleTiling => &mut self.toggle_tiling,
+        };
+        *slot = key;
+    }
+
+    /// Virtual key codes in hook order:
+    /// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling]`.
+    pub fn vks(&self) -> [u16; 11] {
+        [
+            key_name_to_vk(&self.left).unwrap_or(0x48),
+            key_name_to_vk(&self.right).unwrap_or(0x4C),
+            key_name_to_vk(&self.up).unwrap_or(0x4B),
+            key_name_to_vk(&self.down).unwrap_or(0x4A),
+            key_name_to_vk(&self.close).unwrap_or(0x51),
+            key_name_to_vk(&self.float).unwrap_or(0x46),
+            key_name_to_vk(&self.monocle).unwrap_or(0x4D),
+            key_name_to_vk(&self.toggle_split).unwrap_or(0x56),
+            key_name_to_vk(&self.retile).unwrap_or(0x52),
+            key_name_to_vk(&self.shortcuts).unwrap_or(0xBF),
+            key_name_to_vk(&self.toggle_tiling).unwrap_or(0x54),
+        ]
+    }
+}
+
+pub fn vk_to_key_name(vk: u16) -> Option<String> {
+    let s = match vk {
+        0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x30..=0x39 => ((vk as u8) as char).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x20 => "Space".into(),
+        0x0D => "Enter".into(),
+        0x08 => "Backspace".into(),
+        0x2E => "Delete".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PageUp".into(),
+        0x22 => "PageDown".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0xBF => "/".into(),
+        0xBE => ".".into(),
+        0xBC => ",".into(),
+        0xBA => ";".into(),
+        0xDE => "'".into(),
+        0xDB => "[".into(),
+        0xDD => "]".into(),
+        0xDC => "\\".into(),
+        0xBD => "-".into(),
+        0xBB => "=".into(),
+        0xC0 => "`".into(),
+        _ => return None,
+    };
+    Some(s)
+}
+
+pub fn key_name_to_vk(name: &str) -> Option<u16> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.len() == 1 {
+        let b = upper.as_bytes()[0];
+        if b.is_ascii_uppercase() || b.is_ascii_digit() {
+            return Some(b as u16);
+        }
+    }
+    if let Some(rest) = upper.strip_prefix('F') {
+        if let Ok(n) = rest.parse::<u16>() {
+            if (1..=12).contains(&n) {
+                return Some(0x6F + n);
+            }
+        }
+    }
+    let vk = match upper.as_str() {
+        "SPACE" => 0x20,
+        "ENTER" => 0x0D,
+        "BACKSPACE" => 0x08,
+        "DELETE" | "DEL" => 0x2E,
+        "HOME" => 0x24,
+        "END" => 0x23,
+        "PAGEUP" => 0x21,
+        "PAGEDOWN" => 0x22,
+        "LEFT" => 0x25,
+        "UP" => 0x26,
+        "RIGHT" => 0x27,
+        "DOWN" => 0x28,
+        "/" => 0xBF,
+        "." => 0xBE,
+        "," => 0xBC,
+        ";" => 0xBA,
+        "'" => 0xDE,
+        "[" => 0xDB,
+        "]" => 0xDD,
+        "\\" => 0xDC,
+        "-" => 0xBD,
+        "=" => 0xBB,
+        "`" => 0xC0,
+        _ => return None,
+    };
+    Some(vk)
+}
+
+choice!(
+    /// Corner rounding applied to tiled windows via Windows 11 DWM.
+    TileCorners { Default, Square, Small, Round }
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tiling {
+    pub enabled: bool,
+    pub inner_gap: u16,
+    pub outer_gap: u16,
+    pub corners: TileCorners,
+    pub active_border: bool,
+    /// `""` = Smooth accent, `"off"` = hidden, `"default"` = Windows default, or `#rrggbb`.
+    pub active_border_colour: String,
+    /// `"default"` = Windows default, `"off"` = hidden, `"subtle"` = dimmed accent, or `#rrggbb`.
+    pub inactive_border_colour: String,
+    pub lock_borders: bool,
+    pub border_grab: u16,
+    pub resize_step: u16,
+    pub focus_follows_mouse: bool,
+    pub warp_cursor: bool,
+    pub hide_cursor_on_key: bool,
+    pub float_apps: Vec<String>,
+    pub keys: TilingKeys,
+}
+
+impl Tiling {
+    pub const INNER_MAX: u16 = 40;
+    pub const OUTER_MAX: u16 = 48;
+    pub const GRAB_MIN: u16 = 2;
+    pub const GRAB_MAX: u16 = 14;
+    pub const STEP_MIN: u16 = 2;
+    pub const STEP_MAX: u16 = 15;
+}
+
+impl Default for Tiling {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            inner_gap: 10,
+            outer_gap: 10,
+            corners: TileCorners::Default,
+            active_border: true,
+            active_border_colour: String::new(),
+            inactive_border_colour: "default".into(),
+            lock_borders: true,
+            border_grab: 5,
+            resize_step: 5,
+            focus_follows_mouse: true,
+            warp_cursor: true,
+            hide_cursor_on_key: true,
+            float_apps: vec![],
+            keys: TilingKeys::default(),
+        }
+    }
 }
 
 /// Something of Windows another program can stand in for.
@@ -1383,6 +1641,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            tiling: section(&t, "tiling"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1902,5 +2161,19 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn vk_to_key_name_round_trips_and_falls_back() {
+        for vk in [0x41, 0x5A, 0x30, 0x39, 0x70, 0x7B, 0x20, 0x0D, 0xBF, 0xC0, 0x25, 0x28] {
+            let name = vk_to_key_name(vk).unwrap();
+            assert_eq!(key_name_to_vk(&name), Some(vk), "vk={vk:#x} name={name}");
+        }
+        assert_eq!(vk_to_key_name(0x1B), None); // Escape
+        assert_eq!(vk_to_key_name(0x10), None); // Shift
+        let mut keys = TilingKeys::default();
+        keys.close = "invalid-key".into();
+        assert_eq!(keys.vks()[4], 0x51); // Falls back to Q
+        keys.close = "w".into();
+        assert_eq!(keys.vks()[4], 0x57); // W
     }
 }

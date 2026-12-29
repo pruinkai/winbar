@@ -41,6 +41,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// Searchable keyboard shortcuts reference (Alt + /).
+    Shortcuts,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -137,6 +139,8 @@ pub enum Page {
     Islands,
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
+    /// Dwindle tiling layout, gaps, window corners and borders.
+    Tiling,
     Home,
     Quick,
     Search,
@@ -148,8 +152,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] =
+        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Tiling, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -185,6 +189,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The search in the keyboard shortcuts reference.
+    Shortcuts,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,6 +207,10 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    TileInnerGap,
+    TileOuterGap,
+    TileBorderGrab,
+    TileResizeStep,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,6 +395,7 @@ pub enum Act {
     /// The weather is to be that of where the computer is.
     Here,
     Set(Change),
+    Rebind(smooth_core::config::TileBind),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
@@ -621,6 +632,7 @@ pub struct State {
     pub wins: Vec<os::wins::Win>,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
+    pub rebinding: Option<smooth_core::config::TileBind>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
@@ -875,6 +887,7 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            rebinding: None,
             icons: Default::default(),
             wanted: Default::default(),
             track: None,

@@ -18,6 +18,7 @@ mod start;
 mod state;
 mod surface;
 mod take;
+mod tile;
 mod ui;
 mod uia;
 mod update;
@@ -109,6 +110,8 @@ fn run(trial: bool) {
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
+        smooth_platform::keys::restore_cursor();
+        smooth_platform::keys::set_suppress_typing_vanish(false);
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);

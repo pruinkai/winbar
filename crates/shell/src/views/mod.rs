@@ -7,6 +7,7 @@ pub mod menu;
 pub mod note;
 pub mod quick;
 pub mod settings;
+pub mod shortcuts;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -66,6 +67,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
+        What::Shortcuts => tr("Keyboard shortcuts").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -114,6 +116,7 @@ pub fn topics(w: &What) -> u32 {
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Shortcuts => VIEW | EDIT,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -210,6 +213,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
+        What::Shortcuts => shortcuts::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -256,6 +260,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::StartFolder(_) => start::folder(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
+        What::Shortcuts => shortcuts::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -285,6 +290,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),
+        What::Shortcuts => shortcuts::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

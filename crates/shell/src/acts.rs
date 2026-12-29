@@ -59,6 +59,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
+            | Act::Rebind(_)
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -704,6 +705,11 @@ impl App {
             }
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Rebind(b) => {
+                self.st.rebinding = if self.st.rebinding == Some(b) { None } else { Some(b) };
+                self.set_field(None);
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -1002,7 +1008,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Shortcuts => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

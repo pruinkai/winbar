@@ -322,6 +322,218 @@ pub fn front(h: isize) {
     crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
 }
 
+/// The usable work area of a monitor (excluding taskbars / reserved appbar strips).
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(HMONITOR(monitor as _), &mut info).as_bool() {
+            return None;
+        }
+        let r = info.rcWork;
+        Some(rect(r.left as f32, r.top as f32, (r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32))
+    }
+}
+
+/// Whether a window should be managed by the tiler. Dialogs, non-resizable windows, toolbars,
+/// topmost overlays, fullscreen windows, and listed apps stay floating.
+pub fn tileable(h: isize, exe: &str, float_apps: &[String]) -> bool {
+    if h == 0 {
+        return false;
+    }
+    let w = hwnd(h);
+    unsafe {
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) || fullscreen(h).is_some() {
+            return false;
+        }
+        if pid(w) == std::process::id() {
+            return false;
+        }
+        if GetWindow(w, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
+            return false;
+        }
+        let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
+        if !style.contains(WS_THICKFRAME) {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOPMOST) {
+            return false;
+        }
+        let cls = class(w);
+        if matches!(
+            cls.as_str(),
+            "#32770" | "OperationStatusWindow" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW" | "TaskManagerWindow" | "Windows.UI.Core.CoreWindow"
+        ) {
+            return false;
+        }
+        let exe_low = exe.to_ascii_lowercase();
+        let cls_low = cls.to_ascii_lowercase();
+        const BUILTIN_FLOAT: &[&str] = &["snippingtool.exe", "screenclippinghost.exe", "calculatorapp.exe"];
+        if BUILTIN_FLOAT.iter().any(|p| exe_low.contains(p)) {
+            return false;
+        }
+        !float_apps.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).any(|pat| exe_low.contains(&pat) || cls_low.contains(&pat))
+    }
+}
+
+/// Position and resize a window so its visible DWM frame exactly matches `target`.
+/// Returns `true` if a move/resize was requested.
+pub fn tile_to(h: isize, target: Rect) -> bool {
+    let w = hwnd(h);
+    unsafe {
+        if IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let mut win = RECT::default();
+        if GetWindowRect(w, &mut win).is_err() {
+            return false;
+        }
+        let mut vis = win;
+        let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
+        let ml = (vis.left - win.left).max(0);
+        let mt = (vis.top - win.top).max(0);
+        let mr = (win.right - vis.right).max(0);
+        let mb = (win.bottom - vis.bottom).max(0);
+        let tx = target.x.round() as i32;
+        let ty = target.y.round() as i32;
+        let tw = target.w.round() as i32;
+        let th = target.h.round() as i32;
+        let vw = vis.right - vis.left;
+        let vh = vis.bottom - vis.top;
+        if (vis.left - tx).abs() <= 2 && (vis.top - ty).abs() <= 2 && (vw - tw).abs() <= 2 && (vh - th).abs() <= 2 {
+            return false;
+        }
+        SetWindowPos(w, None, tx - ml, ty - mt, tw + ml + mr, th + mt + mb, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok()
+    }
+}
+
+/// Current mouse cursor position in screen coordinates.
+pub fn cursor_pos() -> (i32, i32) {
+    let mut pt = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut pt) };
+    (pt.x, pt.y)
+}
+
+/// Move the mouse cursor to the center of `r` in screen coordinates.
+pub fn warp_cursor_to(r: Rect) {
+    let _ = unsafe { SetCursorPos(r.cx().round() as i32, r.cy().round() as i32) };
+}
+
+/// Move the mouse cursor to the center of a window's visible DWM frame.
+pub fn warp_cursor_center(h: isize) {
+    if let Some(r) = visible_rect(h) {
+        warp_cursor_to(r);
+    }
+}
+
+/// The visible DWM frame bounds of a window in screen coordinates.
+pub fn visible_rect(h: isize) -> Option<Rect> {
+    if h == 0 {
+        return None;
+    }
+    let w = hwnd(h);
+    unsafe {
+        let mut win = RECT::default();
+        if GetWindowRect(w, &mut win).is_err() {
+            return None;
+        }
+        let mut vis = win;
+        let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
+        Some(rect(vis.left as f32, vis.top as f32, (vis.right - vis.left).max(1) as f32, (vis.bottom - vis.top).max(1) as f32))
+    }
+}
+
+/// Move and resize a batch of windows so their visible DWM frames match their target rects.
+/// Uses `BeginDeferWindowPos` for atomic compositor updates, falling back per-window if needed.
+pub fn tile_batch(moves: &[(isize, Rect)]) {
+    let mut items: Vec<(HWND, i32, i32, i32, i32)> = Vec::with_capacity(moves.len());
+    unsafe {
+        for &(h, target) in moves {
+            if h == 0 {
+                continue;
+            }
+            let w = hwnd(h);
+            if IsZoomed(w).as_bool() {
+                let _ = ShowWindow(w, SW_RESTORE);
+            }
+            let mut win = RECT::default();
+            if GetWindowRect(w, &mut win).is_err() {
+                continue;
+            }
+            let mut vis = win;
+            let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
+            let ml = (vis.left - win.left).max(0);
+            let mt = (vis.top - win.top).max(0);
+            let mr = (win.right - vis.right).max(0);
+            let mb = (win.bottom - vis.bottom).max(0);
+            let tx = target.x.round() as i32;
+            let ty = target.y.round() as i32;
+            let tw = target.w.round().max(1.0) as i32;
+            let th = target.h.round().max(1.0) as i32;
+            let vw = vis.right - vis.left;
+            let vh = vis.bottom - vis.top;
+            if (vis.left - tx).abs() <= 1 && (vis.top - ty).abs() <= 1 && (vw - tw).abs() <= 1 && (vh - th).abs() <= 1 {
+                continue;
+            }
+            items.push((w, tx - ml, ty - mt, tw + ml + mr, th + mt + mb));
+        }
+        if items.is_empty() {
+            return;
+        }
+        let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        if items.len() == 1 {
+            let (w, x, y, cw, ch) = items[0];
+            let _ = SetWindowPos(w, None, x, y, cw, ch, flags);
+            return;
+        }
+        let ok = BeginDeferWindowPos(items.len() as i32).ok().and_then(|mut hdwp| {
+            for &(w, x, y, cw, ch) in &items {
+                hdwp = DeferWindowPos(hdwp, w, None, x, y, cw, ch, flags).ok()?;
+            }
+            EndDeferWindowPos(hdwp).ok()
+        });
+        if ok.is_none() {
+            for (w, x, y, cw, ch) in items {
+                let _ = SetWindowPos(w, None, x, y, cw, ch, flags);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderColor {
+    Default,
+    None,
+    Rgb(u8, u8, u8),
+}
+
+/// Set or reset the Windows 11 DWM border colour of a window.
+pub fn set_border_color(h: isize, color: BorderColor) {
+    if h == 0 {
+        return;
+    }
+    let val: u32 = match color {
+        BorderColor::Default => DWMWA_COLOR_DEFAULT,
+        BorderColor::None => DWMWA_COLOR_NONE,
+        BorderColor::Rgb(r, g, b) => ((b as u32) << 16) | ((g as u32) << 8) | (r as u32),
+    };
+    let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_BORDER_COLOR, &val as *const u32 as _, size_of::<u32>() as u32) };
+}
+
+/// Set the Windows 11 DWM corner preference of a window.
+pub fn set_corners(h: isize, corners: smooth_core::config::TileCorners) {
+    if h == 0 {
+        return;
+    }
+    let pref = match corners {
+        smooth_core::config::TileCorners::Default => DWMWCP_DEFAULT,
+        smooth_core::config::TileCorners::Square => DWMWCP_DONOTROUND,
+        smooth_core::config::TileCorners::Small => DWMWCP_ROUNDSMALL,
+        smooth_core::config::TileCorners::Round => DWMWCP_ROUND,
+    };
+    let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const DWM_WINDOW_CORNER_PREFERENCE as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32) };
+}
+
 /// Move what is maximised to the room there is now, for each screen: its number, the old room and the new one. Windows does that by
 /// itself, but not always, and not always all the way. What is full screen stays as it is.
 pub fn follow(rooms: &[(isize, Sides, Sides)]) {

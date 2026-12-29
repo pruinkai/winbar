@@ -177,6 +177,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::KEYBOARD, tr("Keyboard shortcuts"), Act::Open(What::Shortcuts)),
+                i(if st.cfg.tiling.enabled { g::CHECK } else { g::APPS }, tr("Window tiling"), Act::Set(std::rc::Rc::new(|c| c.tiling.enabled ^= true))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),

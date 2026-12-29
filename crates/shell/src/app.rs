@@ -140,6 +140,8 @@ pub enum Tick {
     TrayMenu,
     /// The Start menu of Windows is there although the key is ours.
     Start,
+    /// Step spring animations for tiled windows.
+    TileAnim,
     /// Has a program done something about the click on its message?
     Answer,
 }
@@ -406,6 +408,7 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    pub tiler: crate::tile::Tiler,
     quit: bool,
 }
 
@@ -565,6 +568,7 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            tiler: Default::default(),
             quit: false,
         };
         a.tidy();
@@ -985,6 +989,11 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.look_around();
+            }
+            Tick::TileAnim => {
+                if self.tiler.step(Instant::now()) {
+                    self.after(Tick::TileAnim, 8);
+                }
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -1670,6 +1679,7 @@ impl App {
             Msg::Desks(d) => {
                 self.st.desks = d;
                 self.dirty |= topic::APPS;
+                self.after(Tick::Windows, 60);
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1683,6 +1693,8 @@ impl App {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.as_str()).unwrap_or("");
+                self.tiler.on_foreground(&self.st.cfg, self.st.accent, desk, wins::foreground());
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -2011,6 +2023,10 @@ impl App {
             reduced: !self.st.moves(),
         };
         let round = cfg.bar.round_icons;
+        if self.motion.reduced && self.tiler.animating() {
+            self.tiler.snap_all();
+            self.cancel(Tick::TileAnim);
+        }
         self.st.colour(dark, accent);
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
@@ -2260,11 +2276,37 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        let tiling = on && self.st.cfg.tiling.enabled;
+        keys::TILING.store(tiling, Relaxed);
+        keys::LOCK_BORDERS.store(self.st.cfg.tiling.lock_borders, Relaxed);
+        keys::BORDER_GRAB.store(self.st.cfg.tiling.border_grab, Relaxed);
+        keys::FOLLOW_MOUSE.store(self.st.cfg.tiling.focus_follows_mouse, Relaxed);
+        keys::set_suppress_typing_vanish(tiling && self.st.cfg.tiling.hide_cursor_on_key);
+        keys::set_tiling_keys(self.st.cfg.tiling.keys.vks());
+        let shortcuts = on;
+        keys::SHORTCUTS.store(shortcuts, Relaxed);
+        if win_only || alt_tab || tiling || shortcuts || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
         }
+    }
+    pub fn schedule_tile_anim(&mut self) {
+        if self.tiler.animating() {
+            self.after(Tick::TileAnim, 8);
+        } else {
+            self.cancel(Tick::TileAnim);
+        }
+    }
+    pub fn tile_now(&mut self) {
+        if self.run.trial || self.run.hands_off || self.game {
+            self.tiler.cleanup();
+            self.cancel(Tick::TileAnim);
+            return;
+        }
+        let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.clone()).unwrap_or_default();
+        self.tiler.sync(&self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &desk, wins::foreground());
+        self.schedule_tile_anim();
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2437,6 +2479,7 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.tile_now();
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2792,6 +2835,10 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Shortcuts => {
+                self.st.drafts.insert(Field::Shortcuts, TextBox::default());
+                self.set_field(Some(Field::Shortcuts));
+            }
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
@@ -2836,6 +2883,7 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.rebinding = None;
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
@@ -2849,6 +2897,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.rebinding = None;
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3524,8 +3573,16 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.pill.changes != now.pill.changes {
+        } else if was.pill.changes != now.pill.changes || was.tiling != now.tiling {
             self.take_keys();
+        }
+        if was.tiling != now.tiling {
+            if !now.tiling.enabled {
+                self.tiler.cleanup();
+                self.cancel(Tick::TileAnim);
+            } else {
+                self.tile_now();
+            }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
@@ -3702,6 +3759,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.tiler.cleanup();
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

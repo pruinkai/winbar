@@ -2,8 +2,11 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::Mutex;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -43,6 +46,37 @@ pub enum Key {
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// An Alt-based tiling command.
+    Tile(TileKey),
+    /// Alt+/: open searchable keyboard shortcuts panel.
+    Shortcuts,
+    /// Alt+T: toggle window tiling on/off.
+    ToggleTiling,
+    /// Alt + mouse drag for tiling resize/swap.
+    Mouse(MouseTile),
+    /// Hovering over a tiled window with focus-follows-mouse enabled.
+    HoverTile(isize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseTile {
+    BeginResize(i32, i32),
+    BeginMove(i32, i32),
+    Drag(i32, i32),
+    End(i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileKey {
+    Focus(u8),
+    Swap(u8),
+    Resize(u8),
+    Close,
+    Float,
+    Monocle,
+    ToggleSplit,
+    Retile,
+    Workspace(u8),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -61,6 +95,130 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
+/// Whether Alt-based tiling shortcuts are active.
+pub static TILING: AtomicBool = AtomicBool::new(false);
+/// Whether Alt+/ opens the searchable shortcuts overlay.
+pub static SHORTCUTS: AtomicBool = AtomicBool::new(false);
+
+static BINDINGS: [AtomicU16; 11] = [
+    AtomicU16::new(VK_H.0),
+    AtomicU16::new(VK_L.0),
+    AtomicU16::new(VK_K.0),
+    AtomicU16::new(VK_J.0),
+    AtomicU16::new(VK_Q.0),
+    AtomicU16::new(VK_F.0),
+    AtomicU16::new(VK_M.0),
+    AtomicU16::new(VK_V.0),
+    AtomicU16::new(VK_R.0),
+    AtomicU16::new(VK_OEM_2.0),
+    AtomicU16::new(VK_T.0),
+];
+
+/// Update the virtual key codes for tiling and shortcut search:
+/// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling]`.
+pub fn set_tiling_keys(vks: [u16; 11]) {
+    for (slot, vk) in BINDINGS.iter().zip(vks) {
+        slot.store(vk, Relaxed);
+    }
+}
+
+static TILED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
+pub static LOCK_BORDERS: AtomicBool = AtomicBool::new(true);
+pub static BORDER_GRAB: AtomicU16 = AtomicU16::new(5);
+pub static FOLLOW_MOUSE: AtomicBool = AtomicBool::new(true);
+static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+static WARP_POS: Mutex<(i32, i32)> = Mutex::new((0, 0));
+
+const OCR_IDS: [SYSTEM_CURSOR_ID; 13] = [
+    OCR_NORMAL,
+    OCR_IBEAM,
+    OCR_WAIT,
+    OCR_CROSS,
+    OCR_UP,
+    OCR_SIZENWSE,
+    OCR_SIZENESW,
+    OCR_SIZEWE,
+    OCR_SIZENS,
+    OCR_SIZEALL,
+    OCR_NO,
+    OCR_HAND,
+    OCR_APPSTARTING,
+];
+
+/// Hide all standard system cursors until the pointer moves more than 4 px from `(x, y)` or a mouse button/wheel fires.
+/// No-op unless the mouse hook thread is active to guarantee restoration.
+pub fn hide_cursor_at(x: i32, y: i32) {
+    if THREAD.load(Relaxed) == 0 {
+        return;
+    }
+    if let Ok(mut g) = WARP_POS.lock() {
+        *g = (x, y);
+    }
+    if CURSOR_HIDDEN.swap(true, Relaxed) {
+        return;
+    }
+    unsafe {
+        let cw = GetSystemMetrics(SM_CXCURSOR).max(32) as usize;
+        let ch = GetSystemMetrics(SM_CYCURSOR).max(32) as usize;
+        let len = cw.div_ceil(8) * ch;
+        let and_mask = vec![0xFFu8; len];
+        let xor_mask = vec![0x00u8; len];
+        for id in OCR_IDS {
+            if let Ok(hc) = CreateCursor(None, 0, 0, cw as i32, ch as i32, and_mask.as_ptr() as _, xor_mask.as_ptr() as _) {
+                let _ = SetSystemCursor(hc, id);
+            }
+        }
+    }
+}
+
+/// Original Windows `SPI_GETMOUSEVANISH` value before we suppressed it (`-1` = untouched, `0` = false, `1` = true).
+static PREV_VANISH: AtomicI8 = AtomicI8::new(-1);
+
+/// Disable Windows' built-in "hide pointer while typing" (`SPI_SETMOUSEVANISH`) when `suppress` is true,
+/// or restore the user's previous Windows setting when `suppress` is false.
+pub fn set_suppress_typing_vanish(suppress: bool) {
+    unsafe {
+        if suppress {
+            if PREV_VANISH.load(Relaxed) == -1 {
+                let mut was = 0i32;
+                if SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, Some(&mut was as *mut i32 as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
+                    PREV_VANISH.store(if was != 0 { 1 } else { 0 }, Relaxed);
+                }
+            }
+            let _ = SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, None, SPIF_SENDCHANGE);
+        } else {
+            let prev = PREV_VANISH.swap(-1, Relaxed);
+            if prev == 1 {
+                let _ = SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, Some(1usize as _), SPIF_SENDCHANGE);
+            }
+        }
+    }
+}
+
+/// Restore all standard system cursors if currently hidden.
+pub fn restore_cursor() {
+    if CURSOR_HIDDEN.swap(false, Relaxed) {
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+    }
+}
+
+fn moved_past_warp(x: i32, y: i32, (wx, wy): (i32, i32)) -> bool {
+    (x - wx).abs() > 4 || (y - wy).abs() > 4
+}
+
+/// Track currently tiled window handles so plain (non-Alt) border drags can be blocked on them.
+pub fn set_tiled_windows(hwnds: impl IntoIterator<Item = isize>) {
+    if let Ok(mut g) = TILED.lock() {
+        *g = Some(hwnds.into_iter().collect());
+    }
+}
+
+/// Whether `(x, y)` sits on Windows' invisible outer resize frame or within `edge` px of a visible edge.
+fn on_resize_border(x: i32, y: i32, (left, top, right, bottom): (i32, i32, i32, i32), edge: i32) -> bool {
+    x < left + edge || x >= right - edge || y < top + edge || y >= bottom - edge
+}
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -147,6 +305,9 @@ struct On {
     search: bool,
     notes: bool,
     switching: bool,
+    tiling: bool,
+    shortcuts: bool,
+    binds: [u16; 11],
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
@@ -336,6 +497,61 @@ impl Machine {
             // Holding the key does not close one after the other.
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
+        if (on.tiling || on.shortcuts) && self.alt && !self.win && !on.switching && !on.locked {
+            // AltGr is LCtrl + RAlt together and must keep typing normally.
+            let altgr = self.down[VK_RMENU.0 as usize] && self.down[VK_LCONTROL.0 as usize];
+            if !altgr {
+                let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[9] {
+                    self.alt_kept = true;
+                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Shortcuts) };
+                }
+                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[10] {
+                    self.alt_kept = true;
+                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::ToggleTiling) };
+                }
+                if on.tiling {
+                    let dir = if vk == on.binds[0] || v == VK_LEFT {
+                        Some(0u8)
+                    } else if vk == on.binds[1] || v == VK_RIGHT {
+                        Some(1u8)
+                    } else if vk == on.binds[2] || v == VK_UP {
+                        Some(2u8)
+                    } else if vk == on.binds[3] || v == VK_DOWN {
+                        Some(3u8)
+                    } else {
+                        None
+                    };
+                    let mapped = match (dir, self.shift, ctrl) {
+                        (Some(d), false, false) => Some((TileKey::Focus(d), false)),
+                        (Some(d), true, false) => Some((TileKey::Swap(d), false)),
+                        (Some(d), false, true) => Some((TileKey::Resize(d), true)),
+                        (None, false, false) => {
+                            if vk == on.binds[4] {
+                                Some((TileKey::Close, false))
+                            } else if vk == on.binds[5] {
+                                Some((TileKey::Float, false))
+                            } else if vk == on.binds[6] {
+                                Some((TileKey::Monocle, false))
+                            } else if vk == on.binds[7] {
+                                Some((TileKey::ToggleSplit, false))
+                            } else if vk == on.binds[8] {
+                                Some((TileKey::Retile, false))
+                            } else if (0x31..=0x39).contains(&vk) {
+                                Some((TileKey::Workspace(vk as u8 - 0x31), false))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some((tk, repeat)) = mapped {
+                        self.alt_kept = true;
+                        return Verdict { swallow: true, mask: false, key: (down && (repeat || !was)).then_some(Key::Tile(tk)) };
+                    }
+                }
+            }
+        }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
@@ -406,6 +622,10 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
+    /// `(mode, last_drag_ms)` where `0 = idle`, `1 = resize (RMB)`, `2 = move (LMB)`, `3 = blocked border resize (LMB)`.
+    static MOUSE: RefCell<(u8, u64)> = const { RefCell::new((0, 0)) };
+    /// `(last_hovered_hwnd, last_check_ms)` for throttled focus-follows-mouse.
+    static HOVER: RefCell<(isize, u64)> = const { RefCell::new((0, 0)) };
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -518,6 +738,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
+                    tiling: TILING.load(Relaxed),
+                    shortcuts: SHORTCUTS.load(Relaxed),
+                    binds: BINDINGS.each_ref().map(|a| a.load(Relaxed)),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
                     deaf: false,
@@ -586,6 +809,136 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 {
+            let ms = &*(l.0 as *const MSLLHOOKSTRUCT);
+            if ms.flags & LLMHF_INJECTED == 0 {
+                let msg = w.0 as u32;
+                if CURSOR_HIDDEN.load(Relaxed) {
+                    if msg == WM_MOUSEMOVE {
+                        let warp = WARP_POS.try_lock().map(|g| *g).unwrap_or((ms.pt.x, ms.pt.y));
+                        if moved_past_warp(ms.pt.x, ms.pt.y, warp) {
+                            restore_cursor();
+                        }
+                    } else if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_XBUTTONDOWN) {
+                        restore_cursor();
+                    }
+                }
+                let mode = MOUSE.with_borrow(|m| m.0);
+                if msg == WM_MOUSEMOVE {
+                    if mode == 1 || mode == 2 {
+                        let now = GetTickCount64();
+                        let send = MOUSE.with_borrow_mut(|m| {
+                            if now.saturating_sub(m.1) >= 8 {
+                                m.1 = now;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        if send {
+                            STATE.with_borrow(|(_, post)| {
+                                if let Some(p) = post {
+                                    p(Key::Mouse(MouseTile::Drag(ms.pt.x, ms.pt.y)));
+                                }
+                            });
+                        }
+                    } else if mode == 0 && TILING.load(Relaxed) && FOLLOW_MOUSE.load(Relaxed) && !SWITCHING.load(Relaxed) {
+                        let now = GetTickCount64();
+                        let check = HOVER.with_borrow_mut(|h| {
+                            if now.saturating_sub(h.1) >= 30 {
+                                h.1 = now;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        if check {
+                            let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+                            if !held(VK_LBUTTON) && !held(VK_RBUTTON) && !held(VK_MBUTTON) {
+                                let root = GetAncestor(WindowFromPoint(ms.pt), GA_ROOT).0 as isize;
+                                let changed = HOVER.with_borrow_mut(|h| {
+                                    if root != h.0 {
+                                        h.0 = root;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                });
+                                if changed && root != 0 {
+                                    let is_tiled = TILED.try_lock().ok().and_then(|g| g.as_ref().map(|set| set.contains(&root))).unwrap_or(false);
+                                    if is_tiled {
+                                        STATE.with_borrow(|(_, post)| {
+                                            if let Some(p) = post {
+                                                p(Key::HoverTile(root));
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return CallNextHookEx(None, code, w, l);
+                }
+                if msg == WM_LBUTTONUP && mode == 3 {
+                    MOUSE.with_borrow_mut(|m| m.0 = 0);
+                    return LRESULT(1);
+                }
+                if (msg == WM_RBUTTONUP && mode == 1) || (msg == WM_LBUTTONUP && mode == 2) {
+                    MOUSE.with_borrow_mut(|m| m.0 = 0);
+                    STATE.with_borrow(|(_, post)| {
+                        if let Some(p) = post {
+                            p(Key::Mouse(MouseTile::End(ms.pt.x, ms.pt.y)));
+                        }
+                    });
+                    return LRESULT(1);
+                }
+                if (msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDOWN) && mode == 0 && TILING.load(Relaxed) && !SWITCHING.load(Relaxed) {
+                    let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+                    let alt = held(VK_MENU);
+                    let altgr = held(VK_RMENU) && held(VK_LCONTROL);
+                    let win = held(VK_LWIN) || held(VK_RWIN);
+                    let ctrl = held(VK_CONTROL);
+                    let shift = held(VK_SHIFT);
+                    if alt && !altgr && !win && !ctrl && !shift {
+                        let is_right = msg == WM_RBUTTONDOWN;
+                        MOUSE.with_borrow_mut(|m| {
+                            m.0 = if is_right { 1 } else { 2 };
+                            m.1 = GetTickCount64();
+                        });
+                        STATE.with_borrow_mut(|(m, post)| {
+                            m.alt_kept = true;
+                            if let Some(p) = post {
+                                let ev = if is_right { MouseTile::BeginResize(ms.pt.x, ms.pt.y) } else { MouseTile::BeginMove(ms.pt.x, ms.pt.y) };
+                                p(Key::Mouse(ev));
+                            }
+                        });
+                        return LRESULT(1);
+                    }
+                    if msg == WM_LBUTTONDOWN && !alt && LOCK_BORDERS.load(Relaxed) {
+                        let root = GetAncestor(WindowFromPoint(ms.pt), GA_ROOT);
+                        let is_tiled = !root.0.is_null() && TILED.try_lock().ok().and_then(|g| g.as_ref().map(|set| set.contains(&(root.0 as isize)))).unwrap_or(false);
+                        if is_tiled {
+                            let mut win_rect = RECT::default();
+                            if GetWindowRect(root, &mut win_rect).is_ok() {
+                                let mut vis = win_rect;
+                                let _ = DwmGetWindowAttribute(root, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
+                                let edge = BORDER_GRAB.load(Relaxed).clamp(2, 14) as i32;
+                                if on_resize_border(ms.pt.x, ms.pt.y, (vis.left, vis.top, vis.right, vis.bottom), edge) {
+                                    MOUSE.with_borrow_mut(|m| m.0 = 3);
+                                    return LRESULT(1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
 /// Install the hook. Does nothing if it is already there. If Windows refuses, the next call tries again.
 pub fn start(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
@@ -596,17 +949,25 @@ pub fn start(post: Post<Key>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
         let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else { return };
+        let hm = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0).ok();
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        if let Some(hm) = hm {
+            let _ = UnhookWindowsHookEx(hm);
+        }
         let _ = UnhookWindowsHookEx(h);
+        restore_cursor();
+        set_suppress_typing_vanish(false);
         THREAD.store(0, Relaxed);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
 }
 /// Remove the hook entirely.
 pub fn stop() {
+    restore_cursor();
+    set_suppress_typing_vanish(false);
     let t = THREAD.load(Relaxed);
     if t != 0 {
         unsafe {
@@ -625,8 +986,23 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        tiling: false,
+        shortcuts: false,
+        binds: [VK_H.0, VK_L.0, VK_K.0, VK_J.0, VK_Q.0, VK_F.0, VK_M.0, VK_V.0, VK_R.0, VK_OEM_2.0, VK_T.0],
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -1274,5 +1650,116 @@ mod tests {
             }
         }
         assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
+    }
+
+    #[test]
+    fn alt_tiling_shortcuts_and_altgr_passthrough() {
+        let on = On { tiling: true, ..ALL };
+        let cases = [
+            (VK_H.0, TileKey::Focus(0)),
+            (VK_L.0, TileKey::Focus(1)),
+            (VK_K.0, TileKey::Focus(2)),
+            (VK_J.0, TileKey::Focus(3)),
+            (VK_LEFT.0, TileKey::Focus(0)),
+            (VK_RIGHT.0, TileKey::Focus(1)),
+            (VK_UP.0, TileKey::Focus(2)),
+            (VK_DOWN.0, TileKey::Focus(3)),
+            (VK_Q.0, TileKey::Close),
+            (VK_F.0, TileKey::Float),
+            (VK_M.0, TileKey::Monocle),
+            (VK_V.0, TileKey::ToggleSplit),
+            (VK_R.0, TileKey::Retile),
+            (0x31, TileKey::Workspace(0)),
+            (0x39, TileKey::Workspace(8)),
+        ];
+        for (vk, expected) in cases {
+            let v = run(&mut Machine::default(), &on, &[(ALT, true), (vk, true), (vk, false), (ALT, false)]);
+            assert!(v[1].swallow && v[1].key == Some(Key::Tile(expected)), "vk={vk:#x} got {:?}", v[1]);
+        }
+        // Alt+Shift+L swaps right
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_LSHIFT.0, true), (VK_L.0, true), (VK_L.0, false), (VK_LSHIFT.0, false), (ALT, false)]);
+        assert!(v[2].swallow && v[2].key == Some(Key::Tile(TileKey::Swap(1))));
+        // Alt+Ctrl+H resizes left and repeats on hold
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_RCONTROL.0, true), (VK_H.0, true), (VK_H.0, true), (VK_H.0, false), (VK_RCONTROL.0, false), (ALT, false)]);
+        assert!(v[2].swallow && v[2].key == Some(Key::Tile(TileKey::Resize(0))));
+        assert!(v[3].swallow && v[3].key == Some(Key::Tile(TileKey::Resize(0))));
+        // AltGr (LCtrl + RAlt) must NOT be intercepted
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (VK_Q.0, true), (VK_Q.0, false), (VK_RMENU.0, false), (VK_LCONTROL.0, false)]);
+        assert!(!v[2].swallow && v[2].key.is_none());
+    }
+
+    #[test]
+    fn alt_slash_opens_shortcuts_overlay() {
+        let on = On { shortcuts: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::Shortcuts));
+        // Off passes through
+        let v = run(&mut Machine::default(), &ALL, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
+        assert!(!v[1].swallow && v[1].key.is_none());
+        // AltGr passes through
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (VK_RMENU.0, false), (VK_LCONTROL.0, false)]);
+        assert!(!v[2].swallow && v[2].key.is_none());
+    }
+
+    #[test]
+    fn rebound_tiling_and_shortcuts_keys_work() {
+        let mut binds = ALL.binds;
+        binds[4] = VK_W.0; // close -> Alt+W
+        binds[9] = VK_P.0; // shortcuts -> Alt+P
+        let on = On { tiling: true, shortcuts: true, binds, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_W.0, true), (VK_W.0, false), (ALT, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::Tile(TileKey::Close)));
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_Q.0, true), (VK_Q.0, false), (ALT, false)]);
+        assert!(!v[1].swallow && v[1].key.is_none());
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_P.0, true), (VK_P.0, false), (ALT, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::Shortcuts));
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
+        assert!(!v[1].swallow && v[1].key.is_none());
+    }
+
+    #[test]
+    fn toggle_tiling_key_works_even_when_tiling_is_off() {
+        let on = On { tiling: false, shortcuts: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_T.0, true), (VK_T.0, false), (ALT, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::ToggleTiling));
+        let mut binds = ALL.binds;
+        binds[10] = VK_G.0;
+        let on = On { tiling: false, shortcuts: true, binds, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_G.0, true), (VK_G.0, false), (ALT, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::ToggleTiling));
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_T.0, true), (VK_T.0, false), (ALT, false)]);
+        assert!(!v[1].swallow && v[1].key.is_none());
+    }
+
+    #[test]
+    fn on_resize_border_detects_edges_and_invisible_frame() {
+        let vis = (100, 100, 900, 700);
+        // Outside visible rect (Windows 11 invisible resize border)
+        assert!(on_resize_border(96, 400, vis, 5));
+        assert!(on_resize_border(904, 400, vis, 5));
+        assert!(on_resize_border(500, 96, vis, 5));
+        assert!(on_resize_border(500, 704, vis, 5));
+        // Within 5px inside visible edge
+        assert!(on_resize_border(102, 400, vis, 5));
+        assert!(on_resize_border(898, 400, vis, 5));
+        assert!(on_resize_border(500, 103, vis, 5));
+        assert!(on_resize_border(500, 697, vis, 5));
+        // Interior / normal scrollbar zone stays clickable at 5px, caught at 12px
+        assert!(!on_resize_border(110, 400, vis, 5));
+        assert!(on_resize_border(110, 400, vis, 12));
+        assert!(!on_resize_border(890, 400, vis, 5));
+        assert!(!on_resize_border(500, 110, vis, 5));
+        assert!(!on_resize_border(500, 690, vis, 5));
+        assert!(!on_resize_border(500, 400, vis, 5));
+    }
+
+    #[test]
+    fn moved_past_warp_threshold() {
+        let warp = (500, 400);
+        assert!(!moved_past_warp(500, 400, warp));
+        assert!(!moved_past_warp(504, 396, warp));
+        assert!(moved_past_warp(505, 400, warp));
+        assert!(moved_past_warp(500, 405, warp));
+        assert!(moved_past_warp(495, 395, warp));
     }
 }

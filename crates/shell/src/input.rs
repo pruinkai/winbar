@@ -960,6 +960,16 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::TileInnerGap => self.set(|c| c.tiling.inner_gap = (v * smooth_core::config::Tiling::INNER_MAX as f32).round() as u16),
+            Slide::TileOuterGap => self.set(|c| c.tiling.outer_gap = (v * smooth_core::config::Tiling::OUTER_MAX as f32).round() as u16),
+            Slide::TileBorderGrab => self.set(|c| {
+                use smooth_core::config::Tiling;
+                c.tiling.border_grab = (Tiling::GRAB_MIN as f32 + (Tiling::GRAB_MAX - Tiling::GRAB_MIN) as f32 * v).round() as u16
+            }),
+            Slide::TileResizeStep => self.set(|c| {
+                use smooth_core::config::Tiling;
+                c.tiling.resize_step = (Tiling::STEP_MIN as f32 + (Tiling::STEP_MAX - Tiling::STEP_MIN) as f32 * v).round() as u16
+            }),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -1264,6 +1274,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Shortcuts => Some(Field::Shortcuts),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1435,6 +1446,19 @@ impl App {
             }
             return;
         }
+        if let Some(bind) = self.st.rebinding {
+            self.key_used = true;
+            if k == VK_ESCAPE {
+                self.st.rebinding = None;
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            if let Some(name) = smooth_core::config::vk_to_key_name(k.0) {
+                self.st.rebinding = None;
+                self.set(move |c| c.tiling.keys.set(bind, name.clone()));
+            }
+            return;
+        }
         if self.composing() {
             return;
         }
@@ -1458,7 +1482,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Shortcuts) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1808,6 +1832,39 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Shortcuts => toggle(self, What::Shortcuts, false),
+            Key::ToggleTiling => {
+                if !self.run.trial && !self.run.hands_off && !self.game {
+                    self.set(|c| c.tiling.enabled ^= true);
+                    let msg = if self.st.cfg.tiling.enabled { tr("On") } else { tr("Off") };
+                    self.hint(g::APPS, tr("Window tiling"), msg);
+                }
+            }
+            Key::Mouse(ev) => {
+                if !self.run.trial && !self.run.hands_off && !self.game {
+                    let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.clone()).unwrap_or_default();
+                    self.tiler.handle_mouse(ev, &self.st.cfg, self.st.accent, self.motion, &desk);
+                    self.schedule_tile_anim();
+                }
+            }
+            Key::HoverTile(h) => {
+                if !self.run.trial
+                    && !self.run.hands_off
+                    && !self.game
+                    && self.st.cfg.tiling.enabled
+                    && self.st.cfg.tiling.focus_follows_mouse
+                    && self.shown.panel.is_none()
+                    && self.shown.menu.is_none()
+                    && self.switch_all.is_empty()
+                    && !self.tiler.dragging()
+                    && wins::foreground() != h
+                    && wins::exists(h)
+                {
+                    wins::front(h);
+                    let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.as_str()).unwrap_or("");
+                    self.tiler.on_foreground(&self.st.cfg, self.st.accent, desk, h);
+                }
+            }
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
@@ -1854,6 +1911,16 @@ impl App {
                 }
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
+            Key::Tile(tk) => {
+                if !self.run.trial && !self.run.hands_off && !self.game {
+                    if let Some(msg) =
+                        self.tiler.handle_key(tk, &self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &self.st.desks, wins::foreground())
+                    {
+                        self.hint(g::APPS, "Tiling", msg);
+                    }
+                    self.schedule_tile_anim();
+                }
+            }
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();

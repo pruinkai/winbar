@@ -41,8 +41,12 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
-    /// Searchable keyboard shortcuts reference (Alt + /).
+    /// Searchable keyboard shortcuts reference (Win + /).
     Shortcuts,
+    /// Omarchy-style chromeless Web App Creator.
+    WebApps,
+    /// Monetary goals & sub-goals tracker (`Win + G`).
+    Goals,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -191,6 +195,14 @@ pub enum Field {
     Find,
     /// The search in the keyboard shortcuts reference.
     Shortcuts,
+    WebAppName,
+    WebAppUrl,
+    GoalTitle,
+    GoalTarget,
+    GoalTimeframe,
+    SubGoalTitle,
+    SubGoalTarget,
+    GoalLog,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -211,6 +223,9 @@ pub enum Slide {
     TileOuterGap,
     TileBorderGrab,
     TileResizeStep,
+    ActiveWindowOpacity,
+    InactiveWindowOpacity,
+    ScratchpadOpacity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,6 +423,23 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    ScreenRecord,
+    CreateWebApp,
+    LaunchWebApp(usize),
+    RefreshWebAppIcon(usize),
+    DeleteWebApp(usize),
+    GoalToggleNew,
+    GoalPresetTime(&'static str),
+    GoalCreate,
+    GoalDelete(u64),
+    GoalCycleCurrency,
+    GoalStartSub(u64),
+    GoalCreateSub(u64),
+    GoalDeleteSub(u64, u64),
+    GoalToggleSub(u64, u64),
+    GoalStartLog(u64, Option<u64>),
+    GoalLogDelta(u64, Option<u64>, i64),
+    GoalLogSubmit,
     Quit,
     RestartExplorer,
 }
@@ -581,6 +613,7 @@ pub enum Pill {
     /// Something small that has just changed.
     Hint,
     Toast,
+    Recording,
     Shot,
     Code,
     Timer,
@@ -620,6 +653,8 @@ pub struct State {
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
+    /// Whether the current wallpaper is dark enough for dark mode.
+    pub wallpaper_dark: bool,
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
@@ -739,6 +774,10 @@ pub struct State {
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
+    pub goals: smooth_core::goals::GoalStore,
+    pub goal_new: bool,
+    pub goal_sub_for: Option<u64>,
+    pub goal_log_for: Option<(u64, Option<u64>)>,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub habits: Habits,
@@ -753,6 +792,8 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// Start time of an active full-screen recording.
+    pub recording: Option<Instant>,
 
     // The interface itself.
     pub tab: Tab,
@@ -852,6 +893,7 @@ pub struct NoteRow {
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
+        let wallpaper_dark = look.dark;
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
@@ -861,6 +903,7 @@ impl State {
             week: 0,
             contrast: None,
             accent,
+            wallpaper_dark,
             now,
             user: String::new(),
             fonts: vec![],
@@ -941,6 +984,10 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            goals: Default::default(),
+            goal_new: false,
+            goal_sub_for: None,
+            goal_log_for: None,
             stash: Default::default(),
             screen: Default::default(),
             habits: Default::default(),
@@ -953,6 +1000,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            recording: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -1340,7 +1388,9 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if shot.is_some() && shot > toast {
+        if self.recording.is_some() {
+            Pill::Recording
+        } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {

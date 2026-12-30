@@ -128,6 +128,38 @@ impl Gfx {
             Ok(out)
         }
     }
+    /// Rasterize an SVG document to premultiplied BGRA pixels of `size`×`size` using Direct2D.
+    pub fn render_svg(&self, svg: &[u8], size: u32) -> Result<Vec<u8>> {
+        use windows::Win32::Foundation::E_OUTOFMEMORY;
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        let size = size.clamp(16, 256);
+        unsafe {
+            let dc = self.device.borrow().CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let dc5: ID2D1DeviceContext5 = dc.cast()?;
+            let stream = SHCreateMemStream(Some(svg)).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+            let vp = D2D_SIZE_F { width: size as f32, height: size as f32 };
+            let doc = dc5.CreateSvgDocument(&stream, vp)?;
+            let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+            let mut props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
+            let dim = D2D_SIZE_U { width: size, height: size };
+            let target = dc.CreateBitmap(dim, None, 0, &props)?;
+            props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+            let read = dc.CreateBitmap(dim, None, 0, &props)?;
+            dc.SetTarget(&target);
+            dc.BeginDraw();
+            dc.Clear(None);
+            dc5.DrawSvgDocument(&doc);
+            dc.EndDraw(None, None)?;
+            read.CopyFromBitmap(None, &target, None)?;
+            let m = read.Map(D2D1_MAP_OPTIONS_READ)?;
+            let mut out = Vec::with_capacity((size * size * 4) as usize);
+            for y in 0..size as usize {
+                out.extend_from_slice(std::slice::from_raw_parts(m.bits.add(y * m.pitch as usize), size as usize * 4));
+            }
+            read.Unmap()?;
+            Ok(out)
+        }
+    }
 }
 
 /// A piece of painted content: one visual, one surface.

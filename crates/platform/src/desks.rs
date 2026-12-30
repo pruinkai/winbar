@@ -1,6 +1,6 @@
 //! The virtual desktops. Windows writes down for everybody which there are and which one is shown. To change something there
 //! are only its shortcuts.
-use crate::keys::shortcut;
+use crate::keys::{shortcut, shortcut_force};
 use crate::{util, Post};
 use std::sync::Arc;
 use std::time::Duration;
@@ -105,7 +105,7 @@ pub fn watch(post: Post<Desks>) -> Option<Watch> {
 
 /// So many further to the right, or to the left if it is less than 0. `false` if Windows does not take it.
 pub fn go(by: isize) -> bool {
-    let step = move || shortcut(&[VK_LCONTROL, VK_LWIN], if by > 0 { VK_RIGHT } else { VK_LEFT });
+    let step = move || shortcut_force(&[VK_LCONTROL, VK_LWIN], if by > 0 { VK_RIGHT } else { VK_LEFT });
     if by == 0 || !step() {
         return by == 0;
     }
@@ -120,12 +120,35 @@ pub fn go(by: isize) -> bool {
     }
     true
 }
+/// Switch to workspace `target` (0-based, capped at 8), creating virtual desktops as needed so
+/// `Alt+1..9` works like Waybar/Omarchy workspaces.
+pub fn ensure_and_go(current_len: usize, shown: usize, target: usize) -> bool {
+    let target = target.min(8);
+    if target < current_len {
+        return go(target as isize - shown as isize);
+    }
+    let need = target + 1 - current_len;
+    if !add() {
+        return false;
+    }
+    if need > 1 {
+        util::thread("desk", move || {
+            for _ in 1..need {
+                std::thread::sleep(Duration::from_millis(120));
+                if !add() {
+                    break;
+                }
+            }
+        });
+    }
+    true
+}
 pub fn add() -> bool {
-    shortcut(&[VK_LCONTROL, VK_LWIN], VK_D)
+    shortcut_force(&[VK_LCONTROL, VK_LWIN], VK_D)
 }
 /// Close the one that is shown. Its windows move to the one next to it.
 pub fn close() -> bool {
-    shortcut(&[VK_LCONTROL, VK_LWIN], VK_F4)
+    shortcut_force(&[VK_LCONTROL, VK_LWIN], VK_F4)
 }
 pub fn task_view() -> bool {
     shortcut(&[VK_LWIN], VK_TAB)

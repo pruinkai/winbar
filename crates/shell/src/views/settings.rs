@@ -363,6 +363,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
+            "look.wallpaper_theme",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -572,7 +573,13 @@ fn general(l: &mut List) {
 /// The three programs of Windows another one can take the place of.
 fn stand_ins(l: &mut List) {
     l.section(tr("Programs"));
-    for (t, title) in [(Tool::TaskManager, tr("Task Manager")), (Tool::Files, tr("File manager")), (Tool::Settings, tr("Windows settings"))] {
+    for (t, title) in [
+        (Tool::TaskManager, tr("Task Manager")),
+        (Tool::Files, tr("File manager")),
+        (Tool::Terminal, tr("Terminal")),
+        (Tool::Browser, tr("Browser")),
+        (Tool::Settings, tr("Windows settings")),
+    ] {
         match l.ui.st.cfg.tools.chosen(t) {
             Some(p) => l.button(title, p, tr("Reset"), Act::Set(Rc::new(move |c| c.tools.slot(t).clear()))),
             None => l.button(title, tr("The one that comes with Windows"), tr("Choose"), Act::ChooseTool(t)),
@@ -619,6 +626,7 @@ fn look(l: &mut List) {
     );
     if own {
         accent(l);
+        l.toggle(tr("Automatic wallpaper theme"), tr("Switch dark/light mode, accent, and tile borders from the current wallpaper"), cfg.look.wallpaper_theme, |c| c.look.wallpaper_theme ^= true);
         l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
     }
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
@@ -970,6 +978,8 @@ fn apps(l: &mut List) {
     switcher(l);
     l.section(tr("Tiling"));
     l.button(tr("Window tiling"), tr("Gaps, corners, borders, and Dwindle layout"), tr("Open"), Act::Open(What::Settings(Page::Tiling)));
+    l.section(tr("Web apps"));
+    l.button(tr("Create & manage web apps"), tr("Turn any URL into a standalone chromeless app in Win Search"), tr("Open"), Act::Open(What::WebApps));
     // Those that were chosen stay in the list while they are closed, or they could not be switched off.
     let closed = cfg.bar.always_show.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, None));
     let apps: Vec<_> = st.left_out.iter().map(|(id, why)| (id, Some(*why))).chain(closed).collect();
@@ -1014,6 +1024,28 @@ fn tiling(l: &mut List) {
         border_swatches(l, tr("Active border colour"), tr("A = Smooth accent · ∅ = Hidden · W = Windows default"), &t.active_border_colour, true);
         border_swatches(l, tr("Inactive border colour"), tr("W = Windows default · ∅ = Hidden · S = Subtle accent"), &t.inactive_border_colour, false);
     }
+    l.amount(
+        tr("Active window opacity"),
+        &format!("{}%", t.active_opacity),
+        (t.active_opacity.saturating_sub(Tiling::WINDOW_OPACITY_MIN)) as f32 / (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32,
+        Slide::ActiveWindowOpacity,
+    );
+    l.amount(
+        tr("Inactive window opacity"),
+        &format!("{}%", t.inactive_opacity),
+        (t.inactive_opacity.saturating_sub(Tiling::WINDOW_OPACITY_MIN)) as f32 / (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32,
+        Slide::InactiveWindowOpacity,
+    );
+    l.pick(
+        tr("Active window blur"),
+        tr("Frosted glass blur behind the focused window (visible when opacity < 100%)"),
+        picks!(t.active_blur, tiling.active_blur; tr("Off") => WindowBlur::Off, tr("Soft") => WindowBlur::Mica, tr("Acrylic") => WindowBlur::Acrylic),
+    );
+    l.pick(
+        tr("Inactive window blur"),
+        tr("Frosted glass blur behind unfocused windows (visible when opacity < 100%)"),
+        picks!(t.inactive_blur, tiling.inactive_blur; tr("Off") => WindowBlur::Off, tr("Soft") => WindowBlur::Mica, tr("Acrylic") => WindowBlur::Acrylic),
+    );
     l.section(tr("Focus and borders"));
     l.toggle(
         tr("Focus follows mouse"),
@@ -1033,7 +1065,7 @@ fn tiling(l: &mut List) {
         t.hide_cursor_on_key,
         |c| c.tiling.hide_cursor_on_key ^= true,
     );
-    l.toggle(tr("Lock window borders"), tr("Block plain mouse edge dragging on tiled windows; use Alt + Right-drag instead"), t.lock_borders, |c| c.tiling.lock_borders ^= true);
+    l.toggle(tr("Lock window borders"), tr("Block plain mouse edge dragging on tiled windows; use Win + Right-drag instead"), t.lock_borders, |c| c.tiling.lock_borders ^= true);
     if t.lock_borders {
         l.amount(
             tr("Locked edge width"),
@@ -1042,9 +1074,30 @@ fn tiling(l: &mut List) {
             Slide::TileBorderGrab,
         );
     }
+    l.section(tr("Scratchpad"));
+    l.toggle(tr("Dim background"), tr("Show a dark overlay behind the scratchpad"), t.scratchpad_backdrop, |c| c.tiling.scratchpad_backdrop ^= true);
+    if t.scratchpad_backdrop {
+        l.pick(
+            tr("Backdrop blur"),
+            tr("Blur windows behind the scratchpad overlay"),
+            picks!(t.scratchpad_blur, tiling.scratchpad_blur; tr("Off") => ScratchpadBlur::Off, tr("Soft") => ScratchpadBlur::Soft, tr("Acrylic") => ScratchpadBlur::Acrylic),
+        );
+        l.amount(
+            tr("Backdrop opacity"),
+            &format!("{}%", t.scratchpad_opacity),
+            t.scratchpad_opacity as f32 / Tiling::SCRATCHPAD_OPACITY_MAX as f32,
+            Slide::ScratchpadOpacity,
+        );
+    }
+    l.toggle(
+        tr("Center cursor on open"),
+        tr("Move the mouse cursor to the center of the scratchpad window when opened"),
+        t.scratchpad_warp_cursor,
+        |c| c.tiling.scratchpad_warp_cursor ^= true,
+    );
     l.section(tr("Shortcuts"));
-    l.button(tr("Rebind tiling shortcuts"), tr("Customize Alt keybindings for focus, swap, resize, float, and toggle"), tr("Open"), Act::Open(What::Settings(Page::Keys)));
-    l.button(tr("Search all shortcuts"), &format!("Press Alt + {} anywhere to search", t.keys.shortcuts), tr("Open"), Act::Open(What::Shortcuts));
+    l.button(tr("Rebind tiling shortcuts"), tr("Customize Win keybindings for focus, swap, resize, float, and toggle"), tr("Open"), Act::Open(What::Settings(Page::Keys)));
+    l.button(tr("Search all shortcuts"), &format!("Press Win + {} anywhere to search", t.keys.shortcuts), tr("Open"), Act::Open(What::Shortcuts));
 }
 
 fn border_swatches(l: &mut List, title: &str, sub: &str, current: &str, active: bool) {
@@ -1281,7 +1334,7 @@ fn keys(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Taken over from Windows"));
-    l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    l.toggle(tr("Windows key"), tr("Start, Win+A, Win+N, Win+B, Win+X, and tiling shortcuts"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     if cfg.general.alt_tab {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
@@ -1299,10 +1352,10 @@ fn keys(l: &mut List) {
     l.note(tr("Click a binding and press a new key. Press Esc to cancel."));
     for bind in TileBind::ALL {
         let (title, sub) = match bind {
-            TileBind::Left => (tr("Focus left"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
-            TileBind::Down => (tr("Focus down"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
-            TileBind::Up => (tr("Focus up"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
-            TileBind::Right => (tr("Focus right"), tr("Alt + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Left => (tr("Focus left"), tr("Win + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Down => (tr("Focus down"), tr("Win + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Up => (tr("Focus up"), tr("Win + key (Shift swaps · Ctrl resizes)")),
+            TileBind::Right => (tr("Focus right"), tr("Win + key (Shift swaps · Ctrl resizes)")),
             TileBind::Close => (tr("Close window"), tr("Closes the focused window")),
             TileBind::Float => (tr("Toggle floating"), tr("Floats or re-tiles the focused window")),
             TileBind::Monocle => (tr("Toggle monocle"), tr("Expands the focused tile to fill the work area")),
@@ -1310,9 +1363,22 @@ fn keys(l: &mut List) {
             TileBind::Retile => (tr("Retile desktop"), tr("Re-syncs and animates all tiled windows")),
             TileBind::Shortcuts => (tr("Keyboard shortcuts search"), tr("Opens the searchable shortcuts overlay")),
             TileBind::ToggleTiling => (tr("Toggle window tiling"), tr("Turn tiling on or off (works even while tiling is off)")),
+            TileBind::ColorPicker => (tr("Color picker"), tr("Pick any colour from the screen and copy its hex code")),
+            TileBind::Screenshot => (tr("Screenshot"), tr("Open Windows Snipping Tool to capture the screen")),
+            TileBind::ScreenRecord => (tr("Screen recording"), tr("Start or stop recording the focused monitor to MP4")),
+            TileBind::Scratchpad => (tr("Scratchpad"), tr("Win + key toggles · Win + Ctrl + key adds/removes window")),
+            TileBind::Pin => (tr("Pin window"), tr("Keep the focused window floating on top across all workspaces")),
+            TileBind::Terminal => (tr("Open terminal"), tr("Launch your configured terminal")),
+            TileBind::Browser => (tr("Open browser"), tr("Launch your configured or default browser")),
+            TileBind::FileManager => (tr("Open file manager"), tr("Launch your configured file manager or Explorer")),
+            TileBind::Goals => (tr("Monetary goals"), tr("Open your monetary goals and progress tracker")),
         };
         let active = st.rebinding == Some(bind);
-        let label = if active { tr("Press a key…").to_string() } else { format!("Alt + {}", tk.get(bind)) };
+        let prefix = match bind {
+            TileBind::ColorPicker | TileBind::Screenshot | TileBind::ScreenRecord | TileBind::Browser | TileBind::FileManager => "Win + Shift + ",
+            _ => "Win + ",
+        };
+        let label = if active { tr("Press a key…").to_string() } else { format!("{prefix}{}", tk.get(bind)) };
         let w = l.ui.p.measure(&label, 13.0, 600) + 32.0;
         if let Some(q) = l.row(title, sub, w) {
             l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, &label, if active { Kind::Primary } else { Kind::Normal }, Act::Rebind(bind));
@@ -1320,26 +1386,45 @@ fn keys(l: &mut List) {
     }
     l.button(
         tr("Reset tiling shortcuts"),
-        tr("Restore default Alt + HJKL / Q / F / M / V / R / / / T bindings"),
+        tr("Restore default Win + Arrows / Q / F / M / J / R / / / T bindings"),
         tr("Reset"),
         Act::Set(Rc::new(|c| c.tiling.keys = TilingKeys::default())),
     );
     l.section(tr("All shortcuts"));
-    let search_sub = format!("Press Alt + {} anywhere to search Smooth and tiling shortcuts", tk.shortcuts);
+    let search_sub = format!("Press Win + {} anywhere to search Smooth and tiling shortcuts", tk.shortcuts);
     l.button(tr("Search all shortcuts"), &search_sub, tr("Open"), Act::Open(What::Shortcuts));
-    let focus_k = format!("Alt + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
-    let swap_k = format!("Alt + Shift + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
-    let resize_k = format!("Alt + Ctrl + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
-    let close_k = format!("Alt + {}", tk.close);
-    let float_k = format!("Alt + {}", tk.float);
-    let monocle_k = format!("Alt + {}", tk.monocle);
-    let split_k = format!("Alt + {}", tk.toggle_split);
-    let retile_k = format!("Alt + {}", tk.retile);
-    let shortcuts_k = format!("Alt + {}", tk.shortcuts);
-    let toggle_k = format!("Alt + {}", tk.toggle_tiling);
+    let focus_k = format!("Win + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let swap_k = format!("Win + Shift + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let resize_k = format!("Win + Ctrl + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
+    let close_k = format!("Win + {}", tk.close);
+    let float_k = format!("Win + {}", tk.float);
+    let monocle_k = format!("Win + {}", tk.monocle);
+    let split_k = format!("Win + {}", tk.toggle_split);
+    let retile_k = format!("Win + {}", tk.retile);
+    let shortcuts_k = format!("Win + {}", tk.shortcuts);
+    let toggle_k = format!("Win + {}", tk.toggle_tiling);
+    let scratchpad_k = format!("Win + {}", tk.scratchpad);
+    let scratchpad_move_k = format!("Win + Ctrl + {}", tk.scratchpad);
+    let picker_k = format!("Win + Shift + {}", tk.color_picker);
+    let shot_k = format!("Win + Shift + {}", tk.screenshot);
+    let record_k = format!("Win + Shift + {}", tk.screen_record);
+    let pin_k = format!("Win + {}", tk.pin);
+    let term_k = format!("Win + {}", tk.terminal);
+    let browser_k = format!("Win + Shift + {}", tk.browser);
+    let files_k = format!("Win + Shift + {}", tk.file_manager);
+    let goals_k = format!("Win + {}", tk.goals);
     for (k, t) in [
         (shortcuts_k.as_str(), tr("Keyboard shortcuts")),
         (toggle_k.as_str(), tr("Toggle window tiling")),
+        (goals_k.as_str(), tr("Monetary goals")),
+        ("Win + 1…9", tr("Switch workspace")),
+        ("Win + Shift / Ctrl + 1…9", tr("Move window to workspace")),
+        (pin_k.as_str(), tr("Pin window across workspaces")),
+        (scratchpad_k.as_str(), tr("Toggle scratchpad")),
+        (scratchpad_move_k.as_str(), tr("Send window to scratchpad")),
+        (term_k.as_str(), tr("Open terminal")),
+        (browser_k.as_str(), tr("Open browser")),
+        (files_k.as_str(), tr("Open file manager")),
         (focus_k.as_str(), tr("Focus tiled window")),
         (swap_k.as_str(), tr("Swap tiled window")),
         (resize_k.as_str(), tr("Resize split")),
@@ -1348,9 +1433,13 @@ fn keys(l: &mut List) {
         (split_k.as_str(), tr("Flip split direction")),
         (retile_k.as_str(), tr("Retile desktop")),
         (close_k.as_str(), tr("Close focused window")),
+        ("Win + Left / Right-drag", tr("Swap / resize tiled windows")),
+        (picker_k.as_str(), tr("Color picker")),
+        (shot_k.as_str(), tr("Screenshot")),
+        (record_k.as_str(), tr("Screen recording")),
         ("Win", tr("Start and search")),
-        ("Win + 1…9", tr("Open or switch to an app on the bar")),
-        ("Win + Shift + 1…9", tr("New window of that app")),
+        ("Win + 1…9", tr("Open or switch to an app on the bar (tiling off)")),
+        ("Win + Shift + 1…9", tr("New window of that app (tiling off)")),
         ("Win + A", tr("Quick settings")),
         ("Win + X", tr("System tools")),
         ("Win + N", tr("Notifications")),

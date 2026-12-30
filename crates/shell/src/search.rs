@@ -174,7 +174,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 20] = [
+    let commands: &[(&'static str, char, Act)] = &[
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -186,6 +186,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Stopwatch", g::TIMER, Act::Stopwatch),
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
+        ("Screen recording", g::CAMERA, Act::ScreenRecord),
+        ("Create web app", g::GLOBE, Act::Open(What::WebApps)),
+        ("Monetary goals", g::BOLT, Act::Open(What::Goals)),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Keyboard shortcuts", g::KEYBOARD, Act::Open(What::Shortcuts)),
         ("Toggle window tiling", g::APPS, Act::Set(std::rc::Rc::new(|c| c.tiling.enabled ^= true))),
@@ -197,13 +200,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {
+        if *name == "Weather" && st.weather.is_none() || *name == "Hibernate" && !st.can_hibernate {
             continue;
         }
         // Nobody wants the computer to restart because of a slip in "reset".
         let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name) };
         if let Some(s) = found(tr(name)).max(found(name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(*glyph), tr("Command"), act.clone(), s - 30));
         }
     }
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.

@@ -970,6 +970,18 @@ impl App {
                 use smooth_core::config::Tiling;
                 c.tiling.resize_step = (Tiling::STEP_MIN as f32 + (Tiling::STEP_MAX - Tiling::STEP_MIN) as f32 * v).round() as u16
             }),
+            Slide::ActiveWindowOpacity => self.set(|c| {
+                use smooth_core::config::Tiling;
+                c.tiling.active_opacity = (Tiling::WINDOW_OPACITY_MIN as f32 + (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32 * v).round() as u8
+            }),
+            Slide::InactiveWindowOpacity => self.set(|c| {
+                use smooth_core::config::Tiling;
+                c.tiling.inactive_opacity = (Tiling::WINDOW_OPACITY_MIN as f32 + (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32 * v).round() as u8
+            }),
+            Slide::ScratchpadOpacity => self.set(|c| {
+                use smooth_core::config::Tiling;
+                c.tiling.scratchpad_opacity = (v * Tiling::SCRATCHPAD_OPACITY_MAX as f32).round() as u8
+            }),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -1840,6 +1852,21 @@ impl App {
                     self.hint(g::APPS, tr("Window tiling"), msg);
                 }
             }
+            Key::ColorPicker => {
+                self.close(false);
+                crate::pick::colour(&self.link);
+            }
+            Key::Screenshot => {
+                self.close(false);
+                util::open("ms-screenclip:");
+            }
+            Key::ScreenRecord => self.toggle_recording(),
+            Key::Scratchpad => self.toggle_scratchpad(),
+            Key::ScratchpadMove => self.move_to_scratchpad(),
+            Key::LaunchTerminal => self.launch_terminal(),
+            Key::LaunchBrowser => self.launch_browser(),
+            Key::LaunchFiles => self.launch_files(),
+            Key::Goals => toggle(self, What::Goals, false),
             Key::Mouse(ev) => {
                 if !self.run.trial && !self.run.hands_off && !self.game {
                     let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.clone()).unwrap_or_default();
@@ -1913,12 +1940,18 @@ impl App {
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::Tile(tk) => {
                 if !self.run.trial && !self.run.hands_off && !self.game {
-                    if let Some(msg) =
-                        self.tiler.handle_key(tk, &self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &self.st.desks, wins::foreground())
-                    {
-                        self.hint(g::APPS, "Tiling", msg);
+                    match tk {
+                        keys::TileKey::Workspace(idx) => self.switch_workspace(idx as usize),
+                        keys::TileKey::MoveToWorkspace(idx) => self.move_to_workspace(idx as usize),
+                        other => {
+                            if let Some(msg) =
+                                self.tiler.handle_key(other, &self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &self.st.desks, wins::foreground())
+                            {
+                                self.hint(g::APPS, "Tiling", msg);
+                            }
+                            self.schedule_tile_anim();
+                        }
                     }
-                    self.schedule_tile_anim();
                 }
             }
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),

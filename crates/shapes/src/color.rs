@@ -112,6 +112,18 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
     Some(vivid(c))
 }
 
+/// Whether a wallpaper image should pair with a dark theme based on mean Rec.709 luminance.
+pub fn wallpaper_is_dark(rgba: &[u8]) -> bool {
+    let mut sum = 0.0f64;
+    let mut count = 0u64;
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        let lum = (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+        sum += lum;
+        count += 1;
+    }
+    count == 0 || (sum / count as f64) < 0.42
+}
+
 /// Same hue, in the range where it works as an accent on dark and light glass.
 pub fn vivid(c: Color) -> Color {
     let (h, s, l) = c.hsl();
@@ -345,5 +357,13 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
+    }
+    #[test]
+    fn wallpaper_is_dark_distinguishes_dark_and_bright() {
+        let dark = [18u8, 22, 34, 255].repeat(16);
+        let light = [235u8, 238, 245, 255].repeat(16);
+        assert!(wallpaper_is_dark(&dark));
+        assert!(!wallpaper_is_dark(&light));
+        assert!(wallpaper_is_dark(&[]));
     }
 }

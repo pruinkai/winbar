@@ -68,6 +68,12 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
+    /// VBlank-paced tiling animation step.
+    TileFrame,
+    /// A screen recording finished finalizing (or failed).
+    Recorded(Result<PathBuf, String>),
+    /// The user clicked the dimmed/blurred backdrop behind the Scratchpad.
+    ScratchpadBackdropClick,
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
@@ -120,8 +126,12 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
-    /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
-    Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
+    /// The desktop picture of every screen, the accent colour of the main one, whether the wallpaper is dark, and blurred pictures for the glass.
+    Wallpaper(Vec<(isize, Pixels)>, Option<Color>, bool, Vec<(isize, Pixels)>),
+    /// The icon for a created web app was fetched and written.
+    WebAppIcon(String, String),
+    /// An SVG favicon for a created web app needs Direct2D rasterization on the UI thread.
+    WebAppSvg(String, Vec<u8>),
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
@@ -786,13 +796,15 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
     let link = link.clone();
     let turn = LOOK.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
-        let (mut small, mut accent, mut blurred) = (vec![], None, vec![]);
+        let (mut small, mut accent, mut wall_dark, mut blurred) = (vec![], None, true, vec![]);
         for (id, x, y, w, h) in screens {
             let now = os::wallpaper::current(x + w / 2, y + h / 2);
             let k = SMALL / w.max(h).max(1) as f32;
             let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
             if small.is_empty() {
-                accent = smooth_core::color::accent(&p.rgba());
+                let rgba = p.rgba();
+                accent = smooth_core::color::accent(&rgba);
+                wall_dark = smooth_core::color::wallpaper_is_dark(&rgba);
             }
             small.push((id, p));
             if blur {
@@ -803,7 +815,7 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
         }
         // Drop the result if a newer check has started.
         if LOOK.load(SeqCst) == turn {
-            link.send(Msg::Wallpaper(small, accent, blurred));
+            link.send(Msg::Wallpaper(small, accent, wall_dark, blurred));
         }
     });
 }

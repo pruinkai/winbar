@@ -46,13 +46,31 @@ pub enum Key {
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
-    /// An Alt-based tiling command.
+    /// A Win-based tiling command.
     Tile(TileKey),
-    /// Alt+/: open searchable keyboard shortcuts panel.
+    /// Win+/: open searchable keyboard shortcuts panel.
     Shortcuts,
-    /// Alt+T: toggle window tiling on/off.
+    /// Win+T: toggle window tiling on/off.
     ToggleTiling,
-    /// Alt + mouse drag for tiling resize/swap.
+    /// Win+Shift+C: pick a colour from the screen.
+    ColorPicker,
+    /// Win+Shift+S: open Windows Snipping Tool screenshot overlay.
+    Screenshot,
+    /// Win+Shift+R: start or stop full-screen recording.
+    ScreenRecord,
+    /// Win+S: toggle the drop-down scratchpad overlay.
+    Scratchpad,
+    /// Win+Ctrl+S: move the focused window into or out of the scratchpad.
+    ScratchpadMove,
+    /// Win+Enter: launch terminal.
+    LaunchTerminal,
+    /// Win+Shift+B: launch browser.
+    LaunchBrowser,
+    /// Win+Shift+F: launch file manager.
+    LaunchFiles,
+    /// Win+G: open monetary goals tracker.
+    Goals,
+    /// Win + mouse drag for tiling resize/swap.
     Mouse(MouseTile),
     /// Hovering over a tiled window with focus-follows-mouse enabled.
     HoverTile(isize),
@@ -76,7 +94,9 @@ pub enum TileKey {
     Monocle,
     ToggleSplit,
     Retile,
+    Pin,
     Workspace(u8),
+    MoveToWorkspace(u8),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -95,28 +115,37 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
-/// Whether Alt-based tiling shortcuts are active.
+/// Whether Win-based tiling shortcuts are active.
 pub static TILING: AtomicBool = AtomicBool::new(false);
-/// Whether Alt+/ opens the searchable shortcuts overlay.
+/// Whether Win+/ opens the searchable shortcuts overlay.
 pub static SHORTCUTS: AtomicBool = AtomicBool::new(false);
 
-static BINDINGS: [AtomicU16; 11] = [
-    AtomicU16::new(VK_H.0),
-    AtomicU16::new(VK_L.0),
-    AtomicU16::new(VK_K.0),
-    AtomicU16::new(VK_J.0),
+static BINDINGS: [AtomicU16; 20] = [
+    AtomicU16::new(VK_LEFT.0),
+    AtomicU16::new(VK_RIGHT.0),
+    AtomicU16::new(VK_UP.0),
+    AtomicU16::new(VK_DOWN.0),
     AtomicU16::new(VK_Q.0),
     AtomicU16::new(VK_F.0),
     AtomicU16::new(VK_M.0),
-    AtomicU16::new(VK_V.0),
+    AtomicU16::new(VK_J.0),
     AtomicU16::new(VK_R.0),
     AtomicU16::new(VK_OEM_2.0),
     AtomicU16::new(VK_T.0),
+    AtomicU16::new(VK_C.0),
+    AtomicU16::new(VK_S.0),
+    AtomicU16::new(VK_R.0),
+    AtomicU16::new(VK_S.0),
+    AtomicU16::new(VK_P.0),
+    AtomicU16::new(VK_RETURN.0),
+    AtomicU16::new(VK_B.0),
+    AtomicU16::new(VK_F.0),
+    AtomicU16::new(VK_G.0),
 ];
 
 /// Update the virtual key codes for tiling and shortcut search:
-/// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling]`.
-pub fn set_tiling_keys(vks: [u16; 11]) {
+/// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager, goals]`.
+pub fn set_tiling_keys(vks: [u16; 20]) {
     for (slot, vk) in BINDINGS.iter().zip(vks) {
         slot.store(vk, Relaxed);
     }
@@ -307,7 +336,7 @@ struct On {
     switching: bool,
     tiling: bool,
     shortcuts: bool,
-    binds: [u16; 11],
+    binds: [u16; 20],
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
@@ -497,18 +526,65 @@ impl Machine {
             // Holding the key does not close one after the other.
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
-        if (on.tiling || on.shortcuts) && self.alt && !self.win && !on.switching && !on.locked {
-            // AltGr is LCtrl + RAlt together and must keep typing normally.
-            let altgr = self.down[VK_RMENU.0 as usize] && self.down[VK_LCONTROL.0 as usize];
-            if !altgr {
-                let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        if self.win {
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+            }
+            if !self.alt && !ctrl && !self.shift && vk == 0x56 && on.clips {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Clips) };
+            }
+            if (on.tiling || on.shortcuts) && !self.alt && !on.switching && !on.locked {
                 if on.shortcuts && !self.shift && !ctrl && vk == on.binds[9] {
-                    self.alt_kept = true;
-                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Shortcuts) };
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Shortcuts) };
                 }
                 if on.shortcuts && !self.shift && !ctrl && vk == on.binds[10] {
-                    self.alt_kept = true;
-                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::ToggleTiling) };
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::ToggleTiling) };
+                }
+                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[14] {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Scratchpad) };
+                }
+                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[16] {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::LaunchTerminal) };
+                }
+                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[19] {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Goals) };
+                }
+                if on.shortcuts && !self.shift && ctrl && vk == on.binds[14] {
+                    let is_resize_dir = on.tiling && (vk == on.binds[0] || vk == on.binds[1] || vk == on.binds[2] || vk == on.binds[3] || matches!(v, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN));
+                    if !is_resize_dir {
+                        self.kept = true;
+                        return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::ScratchpadMove) };
+                    }
+                }
+                if on.shortcuts && self.shift && !ctrl {
+                    let is_swap_dir = on.tiling && (vk == on.binds[0] || vk == on.binds[1] || vk == on.binds[2] || vk == on.binds[3] || matches!(v, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN));
+                    if !is_swap_dir {
+                        let tool = if vk == on.binds[11] {
+                            Some(Key::ColorPicker)
+                        } else if vk == on.binds[12] {
+                            Some(Key::Screenshot)
+                        } else if vk == on.binds[13] {
+                            Some(Key::ScreenRecord)
+                        } else if vk == on.binds[17] {
+                            Some(Key::LaunchBrowser)
+                        } else if vk == on.binds[18] {
+                            Some(Key::LaunchFiles)
+                        } else {
+                            None
+                        };
+                        if let Some(k) = tool {
+                            self.kept = true;
+                            return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                        }
+                    }
                 }
                 if on.tiling {
                     let dir = if vk == on.binds[0] || v == VK_LEFT {
@@ -526,6 +602,7 @@ impl Machine {
                         (Some(d), false, false) => Some((TileKey::Focus(d), false)),
                         (Some(d), true, false) => Some((TileKey::Swap(d), false)),
                         (Some(d), false, true) => Some((TileKey::Resize(d), true)),
+                        (None, true, false) | (None, false, true) if (0x31..=0x39).contains(&vk) => Some((TileKey::MoveToWorkspace(vk as u8 - 0x31), false)),
                         (None, false, false) => {
                             if vk == on.binds[4] {
                                 Some((TileKey::Close, false))
@@ -537,6 +614,8 @@ impl Machine {
                                 Some((TileKey::ToggleSplit, false))
                             } else if vk == on.binds[8] {
                                 Some((TileKey::Retile, false))
+                            } else if vk == on.binds[15] {
+                                Some((TileKey::Pin, false))
                             } else if (0x31..=0x39).contains(&vk) {
                                 Some((TileKey::Workspace(vk as u8 - 0x31), false))
                             } else {
@@ -546,17 +625,10 @@ impl Machine {
                         _ => None,
                     };
                     if let Some((tk, repeat)) = mapped {
-                        self.alt_kept = true;
-                        return Verdict { swallow: true, mask: false, key: (down && (repeat || !was)).then_some(Key::Tile(tk)) };
+                        self.kept = true;
+                        return Verdict { swallow: true, mask: down && !was, key: (down && (repeat || !was)).then_some(Key::Tile(tk)) };
                     }
                 }
-            }
-        }
-        if self.win {
-            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
-                self.kept = true;
-                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -659,6 +731,38 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 fn strokes(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Vec<(VIRTUAL_KEY, bool)> {
     let down = with.iter().map(|k| (*k, false));
     down.chain([(key, false), (key, true)]).chain(with.iter().rev().map(|k| (*k, true))).collect()
+}
+/// Press a shortcut of Windows even if conflicting modifiers (such as Alt during `Alt+1..9`)
+/// are currently held, releasing those modifiers first in the same `SendInput` batch.
+pub fn shortcut_force(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
+    let mut seq: Vec<(VIRTUAL_KEY, bool)> = Vec::new();
+    let candidates = [VK_LMENU, VK_RMENU, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LWIN, VK_RWIN];
+    let mut release_alt = false;
+    let mut ups: Vec<VIRTUAL_KEY> = Vec::new();
+    for k in candidates {
+        if !with.contains(&k) && unsafe { GetAsyncKeyState(k.0 as i32) } < 0 {
+            if matches!(k, VK_LMENU | VK_RMENU) {
+                release_alt = true;
+            }
+            ups.push(k);
+        }
+    }
+    if release_alt {
+        const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+        seq.push((NOTHING, false));
+        seq.push((NOTHING, true));
+    }
+    for k in ups {
+        seq.push((k, true));
+    }
+    seq.extend(strokes(with, key));
+    let send = |s: &[(VIRTUAL_KEY, bool)]| unsafe { SendInput(&s.iter().map(|(k, up)| press(*k, *up)).collect::<Vec<_>>(), size_of::<INPUT>() as i32) } as usize;
+    let sent = send(&seq);
+    if sent > seq.len() - (with.len() + 2) && sent < seq.len() {
+        let tail_start = seq.len() - with.len();
+        send(&seq[tail_start..]);
+    }
+    sent == seq.len()
 }
 /// Press a shortcut of Windows for the user. `false` if Windows does not take it, as while a program that runs as administrator
 /// is in front, or if a key is held that would make another one of it.
@@ -897,18 +1001,18 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
                 if (msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDOWN) && mode == 0 && TILING.load(Relaxed) && !SWITCHING.load(Relaxed) {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let alt = held(VK_MENU);
-                    let altgr = held(VK_RMENU) && held(VK_LCONTROL);
                     let win = held(VK_LWIN) || held(VK_RWIN);
                     let ctrl = held(VK_CONTROL);
                     let shift = held(VK_SHIFT);
-                    if alt && !altgr && !win && !ctrl && !shift {
+                    if win && !alt && !ctrl && !shift {
                         let is_right = msg == WM_RBUTTONDOWN;
                         MOUSE.with_borrow_mut(|m| {
                             m.0 = if is_right { 1 } else { 2 };
                             m.1 = GetTickCount64();
                         });
+                        mask_key();
                         STATE.with_borrow_mut(|(m, post)| {
-                            m.alt_kept = true;
+                            m.kept = true;
                             if let Some(p) = post {
                                 let ev = if is_right { MouseTile::BeginResize(ms.pt.x, ms.pt.y) } else { MouseTile::BeginMove(ms.pt.x, ms.pt.y) };
                                 p(Key::Mouse(ev));
@@ -916,7 +1020,7 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
                         });
                         return LRESULT(1);
                     }
-                    if msg == WM_LBUTTONDOWN && !alt && LOCK_BORDERS.load(Relaxed) {
+                    if msg == WM_LBUTTONDOWN && !win && LOCK_BORDERS.load(Relaxed) {
                         let root = GetAncestor(WindowFromPoint(ms.pt), GA_ROOT);
                         let is_tiled = !root.0.is_null() && TILED.try_lock().ok().and_then(|g| g.as_ref().map(|set| set.contains(&(root.0 as isize)))).unwrap_or(false);
                         if is_tiled {
@@ -998,7 +1102,9 @@ mod tests {
         switching: false,
         tiling: false,
         shortcuts: false,
-        binds: [VK_H.0, VK_L.0, VK_K.0, VK_J.0, VK_Q.0, VK_F.0, VK_M.0, VK_V.0, VK_R.0, VK_OEM_2.0, VK_T.0],
+        binds: [
+            VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0, VK_Q.0, VK_F.0, VK_M.0, VK_J.0, VK_R.0, VK_OEM_2.0, VK_T.0, VK_C.0, VK_S.0, VK_R.0, VK_S.0, VK_P.0, VK_RETURN.0, VK_B.0, VK_F.0, VK_G.0,
+        ],
         above_tab: false,
         deaf: false,
         locked: false,
@@ -1653,13 +1759,9 @@ mod tests {
     }
 
     #[test]
-    fn alt_tiling_shortcuts_and_altgr_passthrough() {
+    fn win_tiling_shortcuts_and_modifiers() {
         let on = On { tiling: true, ..ALL };
         let cases = [
-            (VK_H.0, TileKey::Focus(0)),
-            (VK_L.0, TileKey::Focus(1)),
-            (VK_K.0, TileKey::Focus(2)),
-            (VK_J.0, TileKey::Focus(3)),
             (VK_LEFT.0, TileKey::Focus(0)),
             (VK_RIGHT.0, TileKey::Focus(1)),
             (VK_UP.0, TileKey::Focus(2)),
@@ -1667,68 +1769,121 @@ mod tests {
             (VK_Q.0, TileKey::Close),
             (VK_F.0, TileKey::Float),
             (VK_M.0, TileKey::Monocle),
-            (VK_V.0, TileKey::ToggleSplit),
+            (VK_J.0, TileKey::ToggleSplit),
             (VK_R.0, TileKey::Retile),
+            (VK_P.0, TileKey::Pin),
             (0x31, TileKey::Workspace(0)),
             (0x39, TileKey::Workspace(8)),
         ];
         for (vk, expected) in cases {
-            let v = run(&mut Machine::default(), &on, &[(ALT, true), (vk, true), (vk, false), (ALT, false)]);
-            assert!(v[1].swallow && v[1].key == Some(Key::Tile(expected)), "vk={vk:#x} got {:?}", v[1]);
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (vk, true), (vk, false), (LWIN, false)]);
+            assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Tile(expected)), "vk={vk:#x} got {:?}", v[1]);
+            assert_eq!(v[3].key, None, "releasing Win must not open Start for vk={vk:#x}");
         }
-        // Alt+Shift+L swaps right
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_LSHIFT.0, true), (VK_L.0, true), (VK_L.0, false), (VK_LSHIFT.0, false), (ALT, false)]);
-        assert!(v[2].swallow && v[2].key == Some(Key::Tile(TileKey::Swap(1))));
-        // Alt+Ctrl+H resizes left and repeats on hold
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_RCONTROL.0, true), (VK_H.0, true), (VK_H.0, true), (VK_H.0, false), (VK_RCONTROL.0, false), (ALT, false)]);
-        assert!(v[2].swallow && v[2].key == Some(Key::Tile(TileKey::Resize(0))));
+        // Win+V stays Clipboard even when tiling is enabled (and even with an old toggle_split = "V" config).
+        let mut old_binds = ALL.binds;
+        old_binds[7] = VK_V.0;
+        let on_old = On { tiling: true, binds: old_binds, ..ALL };
+        let v = run(&mut Machine::default(), &on_old, &[(LWIN, true), (VK_V.0, true), (VK_V.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Clips));
+        assert_eq!(v[3].key, None);
+        // Win+Shift+Right swaps right
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true), (VK_RIGHT.0, true), (VK_RIGHT.0, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::Tile(TileKey::Swap(1))));
+        assert_eq!(v[5].key, None);
+        // Win+Ctrl+Left resizes left and repeats on hold
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_RCONTROL.0, true), (VK_LEFT.0, true), (VK_LEFT.0, true), (VK_LEFT.0, false), (VK_RCONTROL.0, false), (LWIN, false)]);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::Tile(TileKey::Resize(0))));
         assert!(v[3].swallow && v[3].key == Some(Key::Tile(TileKey::Resize(0))));
-        // AltGr (LCtrl + RAlt) must NOT be intercepted
-        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (VK_Q.0, true), (VK_Q.0, false), (VK_RMENU.0, false), (VK_LCONTROL.0, false)]);
-        assert!(!v[2].swallow && v[2].key.is_none());
+        assert_eq!(v[6].key, None);
+        // Holding Win continuously while tapping 1, 2, 3 switches rapidly without re-pressing Win
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (0x31, true), (0x31, false), (0x32, true), (0x32, false), (0x33, true), (0x33, false), (LWIN, false)]);
+        assert_eq!(v[1].key, Some(Key::Tile(TileKey::Workspace(0))));
+        assert_eq!(v[3].key, Some(Key::Tile(TileKey::Workspace(1))));
+        assert_eq!(v[5].key, Some(Key::Tile(TileKey::Workspace(2))));
+        assert_eq!(v[7].key, None);
+        // Win+Shift+2 and Win+Ctrl+2 move the focused window to workspace 2
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true), (0x32, true), (0x32, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::Tile(TileKey::MoveToWorkspace(1))));
+        assert_eq!(v[5].key, None);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LCONTROL.0, true), (0x32, true), (0x32, false), (VK_LCONTROL.0, false), (LWIN, false)]);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::Tile(TileKey::MoveToWorkspace(1))));
+        assert_eq!(v[5].key, None);
+        // Alt+Q, Alt+1, Alt+Left now pass through untouched to apps
+        for vk in [VK_Q.0, 0x31, VK_LEFT.0] {
+            let v = run(&mut Machine::default(), &on, &[(ALT, true), (vk, true), (vk, false), (ALT, false)]);
+            assert!(!v[1].swallow && v[1].key.is_none(), "Alt+{vk:#x} should pass through");
+        }
     }
 
     #[test]
-    fn alt_slash_opens_shortcuts_overlay() {
+    fn win_slash_opens_shortcuts_overlay() {
         let on = On { shortcuts: true, ..ALL };
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
-        assert!(v[1].swallow && v[1].key == Some(Key::Shortcuts));
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Shortcuts));
+        assert_eq!(v[3].key, None);
         // Off passes through
-        let v = run(&mut Machine::default(), &ALL, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (LWIN, false)]);
         assert!(!v[1].swallow && v[1].key.is_none());
-        // AltGr passes through
-        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (VK_RMENU.0, false), (VK_LCONTROL.0, false)]);
-        assert!(!v[2].swallow && v[2].key.is_none());
     }
 
     #[test]
     fn rebound_tiling_and_shortcuts_keys_work() {
         let mut binds = ALL.binds;
-        binds[4] = VK_W.0; // close -> Alt+W
-        binds[9] = VK_P.0; // shortcuts -> Alt+P
+        binds[4] = VK_W.0; // close -> Win+W
+        binds[9] = VK_P.0; // shortcuts -> Win+P
         let on = On { tiling: true, shortcuts: true, binds, ..ALL };
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_W.0, true), (VK_W.0, false), (ALT, false)]);
-        assert!(v[1].swallow && v[1].key == Some(Key::Tile(TileKey::Close)));
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_Q.0, true), (VK_Q.0, false), (ALT, false)]);
-        assert!(!v[1].swallow && v[1].key.is_none());
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_P.0, true), (VK_P.0, false), (ALT, false)]);
-        assert!(v[1].swallow && v[1].key == Some(Key::Shortcuts));
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (ALT, false)]);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_W.0, true), (VK_W.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Tile(TileKey::Close)));
+        assert_eq!(v[3].key, None);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_Q.0, true), (VK_Q.0, false), (LWIN, false)]);
+        assert_eq!(v[1].key, Some(Key::Search));
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_P.0, true), (VK_P.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Shortcuts));
+        assert_eq!(v[3].key, None);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_OEM_2.0, true), (VK_OEM_2.0, false), (LWIN, false)]);
         assert!(!v[1].swallow && v[1].key.is_none());
     }
 
     #[test]
     fn toggle_tiling_key_works_even_when_tiling_is_off() {
         let on = On { tiling: false, shortcuts: true, ..ALL };
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_T.0, true), (VK_T.0, false), (ALT, false)]);
-        assert!(v[1].swallow && v[1].key == Some(Key::ToggleTiling));
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_T.0, true), (VK_T.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::ToggleTiling));
+        assert_eq!(v[3].key, None);
         let mut binds = ALL.binds;
         binds[10] = VK_G.0;
         let on = On { tiling: false, shortcuts: true, binds, ..ALL };
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_G.0, true), (VK_G.0, false), (ALT, false)]);
-        assert!(v[1].swallow && v[1].key == Some(Key::ToggleTiling));
-        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_T.0, true), (VK_T.0, false), (ALT, false)]);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_G.0, true), (VK_G.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::ToggleTiling));
+        assert_eq!(v[3].key, None);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_T.0, true), (VK_T.0, false), (LWIN, false)]);
         assert!(!v[1].swallow && v[1].key.is_none());
+    }
+
+    #[test]
+    fn tool_shortcuts_work_even_when_tiling_is_off() {
+        let on = On { tiling: false, shortcuts: true, ..ALL };
+        for (vk, expected) in [(VK_C.0, Key::ColorPicker), (VK_S.0, Key::Screenshot), (VK_R.0, Key::ScreenRecord), (VK_B.0, Key::LaunchBrowser), (VK_F.0, Key::LaunchFiles)] {
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true), (vk, true), (vk, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+            assert!(v[2].swallow && v[2].mask && v[2].key == Some(expected), "vk={vk:#x} got {:?}", v[2]);
+            assert_eq!(v[5].key, None);
+        }
+        // Win+Enter launches terminal.
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_RETURN.0, true), (VK_RETURN.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::LaunchTerminal));
+        assert_eq!(v[3].key, None);
+        // Win+G opens monetary goals.
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_G.0, true), (VK_G.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Goals));
+        assert_eq!(v[3].key, None);
+        // Win+S toggles scratchpad, Win+Ctrl+S moves focused window to/from scratchpad.
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_S.0, true), (VK_S.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Scratchpad));
+        assert_eq!(v[3].key, None);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LCONTROL.0, true), (VK_S.0, true), (VK_S.0, false), (VK_LCONTROL.0, false), (LWIN, false)]);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::ScratchpadMove));
+        assert_eq!(v[5].key, None);
     }
 
     #[test]

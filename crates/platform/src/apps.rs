@@ -769,13 +769,115 @@ fn link_target(lnk: &str) -> Option<String> {
 
 /// Put a shortcut to a program in a folder.
 pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
+    write_link_icon(at, exe, args, about, None)
+}
+
+/// Put a shortcut to a program in a folder with an optional custom `.ico` file.
+pub fn write_link_icon(at: &Path, exe: &str, args: &str, about: &str, icon: Option<&Path>) -> Result<()> {
     unsafe {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         l.SetPath(&HSTRING::from(exe))?;
         l.SetArguments(&HSTRING::from(args))?;
         l.SetDescription(&HSTRING::from(about))?;
+        if let Some(ico) = icon {
+            l.SetIconLocation(&HSTRING::from(ico.as_os_str()), 0)?;
+        }
         l.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
     }
+}
+
+fn first_exe_on_path(names: &[&str]) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for name in names {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Best available terminal executable on this machine.
+pub fn default_terminal_exe() -> String {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let wt = PathBuf::from(local).join(r"Microsoft\WindowsApps\wt.exe");
+        if wt.is_file() {
+            return wt.to_string_lossy().into_owned();
+        }
+    }
+    first_exe_on_path(&["wt.exe", "pwsh.exe"]).unwrap_or_else(|| crate::util::system(r"WindowsPowerShell\v1.0\powershell.exe"))
+}
+
+fn parse_command_exe(cmd: &str) -> Option<String> {
+    let s = cmd.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        let exe = rest.split('"').next()?.trim();
+        return Path::new(exe).is_file().then(|| exe.to_string());
+    }
+    let low = s.to_ascii_lowercase();
+    if let Some(pos) = low.find(".exe") {
+        let exe = s[..pos + 4].trim();
+        return Path::new(exe).is_file().then(|| exe.to_string());
+    }
+    None
+}
+
+/// Installed Chromium-based browser executable suitable for `--app=<url>` chromeless windows.
+pub fn chromium_browser_exe(preferred: Option<&str>) -> Option<String> {
+    const STEMS: &[&str] = &["msedge", "chrome", "brave", "vivaldi", "opera", "thorium", "chromium", "arc"];
+    if let Some(p) = preferred {
+        let path = Path::new(p);
+        if path.is_file() && path.file_stem().and_then(|s| s.to_str()).is_some_and(|st| STEMS.iter().any(|c| st.eq_ignore_ascii_case(c))) {
+            return Some(p.to_string());
+        }
+    }
+    let mut roots = vec![];
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(v) = std::env::var_os(var) {
+            roots.push(PathBuf::from(v));
+        }
+    }
+    const REL: &[&str] = &[
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Google\Chrome\Application\chrome.exe",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"Vivaldi\Application\vivaldi.exe",
+        r"Chromium\Application\chrome.exe",
+    ];
+    for rel in REL {
+        for root in &roots {
+            let candidate = root.join(rel);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Default HTTPS browser executable from Windows' UserChoice registry key, with fallbacks.
+pub fn default_browser_exe() -> Option<String> {
+    if let Some(prog_id) = crate::util::reg_text(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId") {
+        let key = format!(r"{prog_id}\shell\open\command");
+        if let Some(cmd) = crate::util::reg_text(windows::Win32::System::Registry::HKEY_CLASSES_ROOT, &key, "") {
+            if let Some(exe) = parse_command_exe(&cmd) {
+                return Some(exe);
+            }
+        }
+    }
+    chromium_browser_exe(None).or_else(|| {
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(v) = std::env::var_os(var) {
+                let ff = PathBuf::from(v).join(r"Mozilla Firefox\firefox.exe");
+                if ff.is_file() {
+                    return Some(ff.to_string_lossy().into_owned());
+                }
+            }
+        }
+        None
+    })
 }
 
 enum Source {

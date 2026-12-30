@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod goals;
 pub mod home;
 pub mod marks;
 pub mod menu;
@@ -11,6 +12,7 @@ pub mod shortcuts;
 pub mod start;
 pub mod switcher;
 pub mod update;
+pub mod webapps;
 pub mod welcome;
 pub mod widgets;
 
@@ -68,6 +70,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shortcuts => tr("Keyboard shortcuts").into(),
+        What::WebApps => tr("Web apps").into(),
+        What::Goals => tr("Monetary goals").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -117,6 +121,8 @@ pub fn topics(w: &What) -> u32 {
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shortcuts => VIEW | EDIT,
+        What::WebApps => VIEW | EDIT | ICONS,
+        What::Goals => VIEW | EDIT | LISTS,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -214,6 +220,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shortcuts => shortcuts::size(ctx),
+        What::WebApps => webapps::size(ctx),
+        What::Goals => goals::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -261,6 +269,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shortcuts => shortcuts::draw(ui),
+        What::WebApps => webapps::draw(ui),
+        What::Goals => goals::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -291,6 +301,8 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),
         What::Shortcuts => shortcuts::body(ui),
+        What::WebApps => webapps::body(ui),
+        What::Goals => goals::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

@@ -245,6 +245,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
+            Pill::Recording => (tr("Stop recording").into(), Act::ScreenRecord),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
@@ -568,7 +569,7 @@ fn desks(f: &mut Flow, st: &State) {
             s.role = Role::Radio(on);
             s.tip = Some(name);
             if st.cfg.bar.desktops == Desks::Dots {
-                let (w, col) = if on { (20.0, c.accent) } else { (7.0, c.faint) };
+                let (w, col) = if on { (22.0, c.accent) } else { (7.0, c.dim.alpha(0.65)) };
                 // It keeps its identity, so it stretches when it becomes the one that is shown.
                 return ui.out.sprites.push(Sprite { key: format!("desk:{}", d.id), r: cell(r, edge, w, 7.0), draw: Drawn::Dot(col), badge: None, magnify: false });
             }
@@ -578,6 +579,12 @@ fn desks(f: &mut Flow, st: &State) {
             ui.center(&(n + 1).to_string(), r, 12.0, 600, if on { c.on_accent } else { c.dim });
         });
     }
+    f.add(22.0, |ui, r| {
+        let s = ui.spot(cell(r, edge, 22.0, 26.0), tr("New desktop"), 8.0, Act::NewDesktop);
+        s.alt = Act::Open(What::Menu(Menu::Desktops));
+        s.tip = Some(tr("New desktop").into());
+        ui.p.icon(g::ADD, r, 11.0, c.dim);
+    });
     f.gap(8.0);
 }
 
@@ -1344,6 +1351,18 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
             f.x = keys.width;
         }
+        Pill::Recording => {
+            let Some(since) = st.recording else { return };
+            let secs = since.elapsed().as_secs() as i64;
+            let time = countdown(secs);
+            f.gap(12.0);
+            f.add(10.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 4.0, c.bad));
+            f.gap(8.0);
+            f.text(tr("REC"), 12.5, 700, c.bad);
+            f.gap(8.0);
+            f.sized(&time, &time.replace(|ch: char| ch.is_ascii_digit(), "0"), 14.0, 600, c.text);
+            f.gap(12.0);
+        }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             let (time, full) = t.shown();
@@ -1559,6 +1578,16 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             }
             f.gap(6.0);
             f.add(18.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color(st))));
+            f.gap(9.0);
+        }
+        Pill::Recording => {
+            let Some(since) = st.recording else { return };
+            let secs = since.elapsed().as_secs() as i64;
+            let time = countdown(secs);
+            f.gap(9.0);
+            f.add(10.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 4.0, c.bad));
+            f.gap(4.0);
+            f.sized(&time, &time.replace(|ch: char| ch.is_ascii_digit(), "0"), 12.5, 600, c.text);
             f.gap(9.0);
         }
         Pill::Timer => {

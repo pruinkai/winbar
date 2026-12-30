@@ -2,6 +2,7 @@
 mod acts;
 mod app;
 mod ask;
+mod backdrop;
 mod clips;
 mod drop;
 mod guard;
@@ -23,6 +24,7 @@ mod ui;
 mod uia;
 mod update;
 mod views;
+mod webapps;
 mod win;
 
 use smooth_platform::{taskbar, util};
@@ -117,6 +119,7 @@ fn run(trial: bool) {
         before(p);
         panicked()
     }));
+    smooth_platform::wins::restore_hidden_file();
     if let Err(e) = app::start(how) {
         taskbar::give_back(PATIENCE);
         install::failed(&e);
@@ -131,6 +134,7 @@ fn panicked() -> ! {
         util::end_thread();
     }
     smooth_core::store::finish_writing();
+    smooth_platform::wins::restore_hidden_file();
     taskbar::give_back(PATIENCE);
     util::end_process(guard::PANIC)
 }

@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -39,6 +39,12 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+fn target_monitor_for_new_window(focused_win: Option<isize>, existing_open: &[(isize, isize)], cursor_monitor: isize) -> isize {
+    focused_win
+        .and_then(|fh| existing_open.iter().find(|(h, _)| *h == fh).map(|(_, m)| *m))
+        .unwrap_or(cursor_monitor)
+}
 
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
@@ -140,8 +146,6 @@ pub enum Tick {
     TrayMenu,
     /// The Start menu of Windows is there although the key is ours.
     Start,
-    /// Step spring animations for tiled windows.
-    TileAnim,
     /// Has a program done something about the click on its message?
     Answer,
 }
@@ -167,6 +171,7 @@ const LOOK: u64 = 6 * 60 * 60_000;
 
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
+const GOALS: &str = "goals.json";
 const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
@@ -189,6 +194,7 @@ struct AgentsOf {
 pub struct Unsaved {
     pub config: bool,
     pub todos: bool,
+    pub goals: bool,
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
@@ -267,7 +273,7 @@ pub struct App {
     pub run: Run,
     pub link: Link,
     rx: Receiver<Msg>,
-    host: isize,
+    pub host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -409,6 +415,13 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     pub tiler: crate::tile::Tiler,
+    pub workspaces: crate::tile::Workspaces,
+    pub scratchpad: crate::tile::Scratchpad,
+    tile_pacer: crate::tile::TilePacer,
+    recorder: Option<os::record::Recorder>,
+    seen_windows: HashSet<isize>,
+    windows_ready: bool,
+    focused_win: Option<isize>,
     quit: bool,
 }
 
@@ -447,6 +460,7 @@ impl App {
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
+        st.goals = store::load(&file(GOALS));
         st.own = store::load(&file(OWN));
         st.stash = store::load_with(&file(STASH), vault::unseal);
         st.stash.most = Some(st.cfg.feeds.remember);
@@ -476,6 +490,9 @@ impl App {
             let link = link.clone();
             store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
         };
+        let tile_pacer = crate::tile::TilePacer::start(link.clone());
+        let tiler = crate::tile::Tiler::with_blurs(crate::backdrop::WindowBlurs::new(&gfx));
+        let scratchpad = crate::tile::Scratchpad::with_backdrop(crate::backdrop::Backdrop::new(&gfx, link.post(|()| Msg::ScratchpadBackdropClick)));
         let mut a = App {
             gfx,
             st,
@@ -568,7 +585,14 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
-            tiler: Default::default(),
+            tiler,
+            workspaces: Default::default(),
+            scratchpad,
+            tile_pacer,
+            recorder: None,
+            seen_windows: HashSet::new(),
+            windows_ready: false,
+            focused_win: None,
             quit: false,
         };
         a.tidy();
@@ -579,6 +603,9 @@ impl App {
         crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
+        if a.st.cfg.tiling.enabled {
+            a.st.desks = a.workspaces.desks();
+        }
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -597,6 +624,7 @@ impl App {
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
         a.watch_sources();
         a.refresh_apps();
+        a.backfill_webapp_icons();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
         a.power();
@@ -830,7 +858,7 @@ impl App {
             self.cancel(Tick::Line);
         }
         self.sings = sings;
-        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+        if self.st.cfg.tiling.enabled || (self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops) {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
@@ -852,7 +880,7 @@ impl App {
                     ms + 2
                 },
             );
-        } else if (card || self.progress()) && playing {
+        } else if (card || self.progress()) && playing || self.st.recording.is_some() {
             self.after(Tick::Second, 1000);
         }
         let light = self.tells_brightness();
@@ -928,7 +956,8 @@ impl App {
                     self.timer_done();
                 }
                 let song = self.progress() || self.music_card();
-                self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
+                let rec = self.st.recording.is_some();
+                self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 } | if rec { topic::PILL } else { 0 };
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
@@ -989,11 +1018,6 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.look_around();
-            }
-            Tick::TileAnim => {
-                if self.tiler.step(Instant::now()) {
-                    self.after(Tick::TileAnim, 8);
-                }
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -1361,6 +1385,8 @@ impl App {
             return;
         }
         if ACTIVATED.contains(&code) {
+            self.note_focus();
+            self.check_scratchpad_focus();
             self.activated();
             // Nothing of ours goes above what has just taken the whole screen: a game may lose it again over that.
             let full = wins::fullscreen(wins::foreground());
@@ -1677,9 +1703,11 @@ impl App {
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
             Msg::Desks(d) => {
-                self.st.desks = d;
-                self.dirty |= topic::APPS;
-                self.after(Tick::Windows, 60);
+                if !self.st.cfg.tiling.enabled {
+                    self.st.desks = d;
+                    self.dirty |= topic::APPS;
+                    self.after(Tick::Windows, 60);
+                }
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1689,17 +1717,57 @@ impl App {
             }
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::TileFrame => {
+                self.tile_pacer.ack();
+                let now = Instant::now();
+                let more_tile = self.tiler.step(now);
+                let (more_pad, pad_closed) = self.scratchpad.step(now);
+                if pad_closed {
+                    self.persist_hidden_windows();
+                    self.windows();
+                }
+                if !more_tile && !more_pad {
+                    self.tile_pacer.set_active(false);
+                    self.after(Tick::Look, 60);
+                }
+            }
+            Msg::ScratchpadBackdropClick => {
+                self.scratchpad.close(false, self.motion);
+                self.schedule_tile_anim();
+                if !self.scratchpad.is_open() && !self.scratchpad.animating() {
+                    self.persist_hidden_windows();
+                    self.windows();
+                }
+            }
+            Msg::Recorded(Ok(path)) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+                self.say(tr("Screen recording"), &format!("Saved {name}"));
+            }
+            Msg::Recorded(Err(e)) => {
+                self.recorder = None;
+                self.st.recording = None;
+                self.dirty |= topic::PILL;
+                self.say(tr("Screen recording"), &e);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                self.note_focus();
+                self.check_scratchpad_focus();
                 let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.as_str()).unwrap_or("");
-                self.tiler.on_foreground(&self.st.cfg, self.st.accent, desk, wins::foreground());
+                self.tiler.on_foreground(&self.st.cfg, self.st.accent, desk, self.effective_foreground());
+                self.schedule_tile_anim();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => {
+                if !self.tiler.animating_rects() {
+                    self.tiler.sync_blur_positions();
+                    self.after(Tick::Look, 60);
+                }
+            }
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) {
@@ -1926,17 +1994,37 @@ impl App {
                     self.agents(by, now);
                 }
             }
-            Msg::Wallpaper(small, accent, blurred) => {
+            Msg::Wallpaper(small, accent, wall_dark, blurred) => {
                 let other = replace_pictures(&mut st.desktops, small);
                 let glass = replace_pictures(&mut self.walls, blurred);
+                let dark_changed = st.wallpaper_dark != wall_dark;
+                st.wallpaper_dark = wall_dark;
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
-                if accent != st.accent || glass {
+                if accent != st.accent || dark_changed || glass {
                     st.accent = accent;
+                    let wall_theme = st.cfg.look.wallpaper_theme;
                     self.look();
                     self.restyle();
+                    if wall_theme {
+                        self.tile_now();
+                    }
                 }
                 if other {
                     self.dirty |= topic::WALL;
+                }
+            }
+            Msg::WebAppIcon(name, ico) => {
+                self.apply_webapp_icon(name, ico);
+            }
+            Msg::WebAppSvg(name, svg) => {
+                if let Some(app) = self.st.cfg.webapps.iter().find(|w| w.name == name).cloned() {
+                    if let Ok(bgra) = self.gfx.render_svg(&svg, 64) {
+                        let px = smooth_platform::image::Pixels { w: 64, h: 64, bgra };
+                        let pref = self.st.cfg.tools.chosen(smooth_core::config::Tool::Browser).map(str::to_string);
+                        if let Some(ico) = crate::webapps::save_ico_pixels(&app, &px, pref.as_deref()) {
+                            self.apply_webapp_icon(name, ico);
+                        }
+                    }
                 }
             }
             Msg::DesktopChanged => self.wallpaper(),
@@ -2002,15 +2090,23 @@ impl App {
         self.region();
         self.st.rtl = smooth_core::i18n::rtl();
         let cfg = &self.st.cfg;
-        let dark = match cfg.look.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::Auto => sys.dark,
+        let dark = if cfg.look.wallpaper_theme {
+            self.st.wallpaper_dark
+        } else {
+            match cfg.look.theme {
+                Theme::Dark => true,
+                Theme::Light => false,
+                Theme::Auto => sys.dark,
+            }
         };
-        let accent = match cfg.look.accent.as_str() {
-            "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
-            // The file can say any colour, also one that would be lost on dark glass.
-            c => Color::parse(c).map(|c| if dark { smooth_core::color::readable(c) } else { c }),
+        let accent = if cfg.look.wallpaper_theme {
+            Some(self.st.accent)
+        } else {
+            match cfg.look.accent.as_str() {
+                "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+                // The file can say any colour, also one that would be lost on dark glass.
+                c => Color::parse(c).map(|c| if dark { smooth_core::color::readable(c) } else { c }),
+            }
         };
         let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
@@ -2023,9 +2119,10 @@ impl App {
             reduced: !self.st.moves(),
         };
         let round = cfg.bar.round_icons;
-        if self.motion.reduced && self.tiler.animating() {
+        if self.motion.reduced && (self.tiler.animating() || self.scratchpad.animating()) {
             self.tiler.snap_all();
-            self.cancel(Tick::TileAnim);
+            self.scratchpad.snap_all();
+            self.tile_pacer.set_active(false);
         }
         self.st.colour(dark, accent);
         let dark = self.st.pal.dark;
@@ -2292,21 +2389,262 @@ impl App {
         }
     }
     pub fn schedule_tile_anim(&mut self) {
-        if self.tiler.animating() {
-            self.after(Tick::TileAnim, 8);
-        } else {
-            self.cancel(Tick::TileAnim);
+        self.tile_pacer.set_active(self.tiler.animating() || self.scratchpad.animating());
+    }
+    fn persist_hidden_windows(&self) {
+        let mut all = self.workspaces.hidden_windows();
+        all.extend(self.scratchpad.hidden_windows());
+        wins::save_hidden_file(&all);
+    }
+    fn check_scratchpad_focus(&mut self) {
+        let front = wins::foreground();
+        let root = wins::root_owner(front);
+        let bd = self.scratchpad.backdrop_hwnd();
+        let is_ours = (bd != 0 && (front == bd || root == bd)) || self.screens.iter().any(|s| s.input == front || s.input == root);
+        if self.scratchpad.should_auto_close(front, root, is_ours, Instant::now()) {
+            self.scratchpad.close(false, self.motion);
+            self.schedule_tile_anim();
+            if !self.scratchpad.is_open() && !self.scratchpad.animating() {
+                self.persist_hidden_windows();
+                self.windows();
+            }
+        }
+    }
+    pub fn toggle_scratchpad(&mut self) {
+        if self.run.trial || self.run.hands_off || self.game {
+            return;
+        }
+        let mon = self
+            .focused_win
+            .filter(|h| wins::exists(*h) && !self.scratchpad.contains(*h))
+            .map(wins::monitor_of)
+            .unwrap_or_else(wins::monitor_at_cursor);
+        let before = self.focused_win.unwrap_or(0);
+        if !self.scratchpad.toggle(mon, before, &self.st.cfg, self.st.accent, self.motion) {
+            self.hint(g::WINDOW, tr("Scratchpad"), tr("Empty — Win + Ctrl + S to add"));
+            return;
+        }
+        if self.scratchpad.is_open() {
+            for s in &self.screens {
+                s.raise();
+            }
+        }
+        self.persist_hidden_windows();
+        self.schedule_tile_anim();
+        self.after(Tick::Windows, 120);
+    }
+    pub fn move_to_scratchpad(&mut self) {
+        if self.run.trial || self.run.hands_off || self.game {
+            return;
+        }
+        let raw_fg = wins::foreground();
+        let fg = if self.screens.iter().any(|s| s.input == raw_fg) { self.focused_win.unwrap_or(0) } else { raw_fg };
+        let mon = if fg != 0 && wins::exists(fg) { wins::monitor_of(fg) } else { wins::monitor_at_cursor() };
+        match self.scratchpad.toggle_window(fg, mon, &self.st.cfg, self.st.accent, self.motion) {
+            crate::tile::PadMove::Added => {
+                self.tiler.unpin(fg);
+                self.hint(g::WINDOW, tr("Scratchpad"), tr("Added to scratchpad"));
+                self.persist_hidden_windows();
+                self.windows();
+                self.schedule_tile_anim();
+            }
+            crate::tile::PadMove::Removed => {
+                self.hint(g::WINDOW, tr("Scratchpad"), tr("Removed from scratchpad"));
+                self.persist_hidden_windows();
+                self.windows();
+                self.schedule_tile_anim();
+            }
+            crate::tile::PadMove::None => {}
         }
     }
     pub fn tile_now(&mut self) {
+        self.tile_now_with(&[], self.focused_win);
+    }
+    pub fn toggle_recording(&mut self) {
+        if let Some(rec) = self.recorder.take() {
+            rec.stop();
+            self.st.recording = None;
+            self.dirty |= topic::PILL;
+            self.hint(g::CAMERA, tr("Screen recording"), tr("Saving recording…"));
+            return;
+        }
+        let mon = self.focused_win.filter(|h| wins::exists(*h)).map(wins::monitor_of).unwrap_or_else(wins::monitor_at_cursor);
+        let link = self.link.clone();
+        match os::record::start(mon, move |res| link.send(Msg::Recorded(res))) {
+            Ok(rec) => {
+                self.recorder = Some(rec);
+                self.st.recording = Some(Instant::now());
+                self.dirty |= topic::PILL;
+                self.after(Tick::Second, 1000);
+            }
+            Err(e) => self.say(tr("Screen recording"), &e),
+        }
+    }
+    fn workspace_excluded(&self) -> Vec<isize> {
+        let mut ex = self.scratchpad.windows().to_vec();
+        ex.extend(self.tiler.pinned_windows());
+        ex
+    }
+    pub fn launch_terminal(&mut self) {
+        let exe = self.st.cfg.tools.chosen(smooth_core::config::Tool::Terminal).map(str::to_string).unwrap_or_else(smooth_platform::apps::default_terminal_exe);
+        let _ = util::run(&exe, "", false);
+    }
+    pub fn launch_browser(&mut self) {
+        if let Some(exe) = self.st.cfg.tools.chosen(smooth_core::config::Tool::Browser).map(str::to_string).or_else(smooth_platform::apps::default_browser_exe) {
+            let _ = util::run(&exe, "", false);
+        } else {
+            util::open("https://");
+        }
+    }
+    pub fn launch_files(&mut self) {
+        let exe = self.st.cfg.tools.chosen(smooth_core::config::Tool::Files).map(str::to_string).unwrap_or_else(|| util::system("explorer.exe"));
+        let _ = util::run(&exe, "", false);
+    }
+    fn apply_webapp_icon(&mut self, name: String, ico: String) {
+        let lnk = crate::webapps::link_path(&name).to_string_lossy().to_lowercase();
+        let ico_low = ico.to_lowercase();
+        let name_low = name.to_lowercase();
+        self.set({
+            let name = name.clone();
+            let ico = ico.clone();
+            move |c| {
+                if let Some(app) = c.webapps.iter_mut().find(|w| w.name == name) {
+                    app.icon = ico.clone();
+                }
+            }
+        });
+        {
+            let mut cache = self.st.icons.borrow_mut();
+            cache.retain(|k, _| {
+                let kl = k.to_lowercase();
+                kl != ico_low && kl != lnk && !kl.ends_with(&format!("\\{name_low}.lnk"))
+            });
+        }
+        self.dirty |= topic::ICONS | topic::VIEW | topic::APPS;
+        crate::webapps::refresh_apps(&self.link);
+    }
+    fn backfill_webapp_icons(&self) {
+        let pref = self.st.cfg.tools.chosen(smooth_core::config::Tool::Browser).map(str::to_string);
+        for app in &self.st.cfg.webapps {
+            if app.icon.is_empty() || !std::path::Path::new(&app.icon).is_file() {
+                crate::webapps::refresh_icon(app, pref.as_deref(), &self.link);
+            }
+        }
+    }
+    pub fn switch_workspace(&mut self, target: usize) {
+        if !self.st.cfg.tiling.enabled {
+            self.next_desk(target as isize - self.st.desks.shown as isize);
+            return;
+        }
+        self.tiler.snap_all();
+        self.tile_pacer.set_active(false);
+        let excluded = self.workspace_excluded();
+        if self.workspaces.switch(target, &self.st.wins, &self.st.away, wins::foreground(), &excluded) {
+            self.persist_hidden_windows();
+            self.st.desks = self.workspaces.desks();
+            self.dirty |= topic::APPS;
+            self.windows();
+            self.look_around();
+            self.after(Tick::Windows, 120);
+        }
+    }
+    pub fn move_to_workspace(&mut self, target: usize) {
+        if !self.st.cfg.tiling.enabled {
+            return;
+        }
+        self.tiler.snap_all();
+        self.tile_pacer.set_active(false);
+        let raw_fg = wins::foreground();
+        let fg = if self.screens.iter().any(|s| s.input == raw_fg) { self.focused_win.unwrap_or(0) } else { raw_fg };
+        let excluded = self.workspace_excluded();
+        if self.workspaces.move_window_to(target, fg, &self.st.wins, &self.st.away, &excluded) {
+            self.persist_hidden_windows();
+            self.st.desks = self.workspaces.desks();
+            self.dirty |= topic::APPS;
+            self.windows();
+            self.look_around();
+            self.after(Tick::Windows, 120);
+        }
+    }
+    pub fn add_workspace(&mut self) {
+        if !self.st.cfg.tiling.enabled {
+            return;
+        }
+        self.tiler.snap_all();
+        self.tile_pacer.set_active(false);
+        let excluded = self.workspace_excluded();
+        if self.workspaces.add(&self.st.wins, &self.st.away, wins::foreground(), &excluded) {
+            self.persist_hidden_windows();
+            self.st.desks = self.workspaces.desks();
+            self.dirty |= topic::APPS;
+            self.windows();
+            self.look_around();
+            self.after(Tick::Windows, 120);
+        }
+    }
+    pub fn close_workspace(&mut self) {
+        if !self.st.cfg.tiling.enabled {
+            return;
+        }
+        self.tiler.snap_all();
+        self.tile_pacer.set_active(false);
+        if self.workspaces.close_current(&self.st.wins, &self.st.away) {
+            self.persist_hidden_windows();
+            self.st.desks = self.workspaces.desks();
+            self.dirty |= topic::APPS;
+            self.windows();
+            self.look_around();
+            self.after(Tick::Windows, 120);
+        }
+    }
+    pub fn tile_now_with(&mut self, redirected: &[isize], prev_focus: Option<isize>) {
         if self.run.trial || self.run.hands_off || self.game {
             self.tiler.cleanup();
-            self.cancel(Tick::TileAnim);
+            self.tile_pacer.set_active(false);
+            if self.run.trial || self.run.hands_off {
+                self.workspaces.restore_all();
+                self.scratchpad.restore_all();
+                self.persist_hidden_windows();
+            }
             return;
         }
         let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.clone()).unwrap_or_default();
-        self.tiler.sync(&self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &desk, wins::foreground());
+        let pending = if self.st.cfg.tiling.enabled { self.workspaces.pending_show() } else { Vec::new() };
+        self.tiler.sync_with(&self.st.cfg, self.st.accent, self.motion, &self.st.wins, &self.st.away, &desk, self.effective_foreground(), redirected, prev_focus, &pending, self.scratchpad.windows());
+        if !pending.is_empty() {
+            self.after(Tick::Windows, 50);
+        }
         self.schedule_tile_anim();
+    }
+    fn effective_foreground(&self) -> isize {
+        let raw = wins::foreground();
+        let root = wins::root_owner(raw);
+        let bd = self.scratchpad.backdrop_hwnd();
+        if (bd != 0 && (raw == bd || root == bd)) || self.screens.iter().any(|s| s.input == raw || s.input == root) {
+            self.focused_win.unwrap_or(0)
+        } else {
+            raw
+        }
+    }
+    fn note_focus(&mut self) {
+        let front = wins::foreground();
+        let root = wins::root_owner(front);
+        let bd = self.scratchpad.backdrop_hwnd();
+        if (bd != 0 && (front == bd || root == bd)) || self.screens.iter().any(|s| s.input == front || s.input == root) {
+            return;
+        }
+        if wins::is_desktop(front) || wins::is_desktop(root) {
+            self.focused_win = None;
+            return;
+        }
+        if self.seen_windows.contains(&front) {
+            self.focused_win = Some(front);
+        } else if self.seen_windows.contains(&root) {
+            self.focused_win = Some(root);
+        }
+        // Ignore unknown windows (brand-new windows not yet processed by `windows()`,
+        // or shell overlays like Start/Search/Run) so `focused_win` stays on the
+        // previously selected window until `windows()` redirects the new window.
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2440,10 +2778,65 @@ impl App {
                 jobs::describe(&self.link, id.clone());
             }
         }
-        let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
+        let mut list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
+        let now = Instant::now();
+        self.scratchpad.prune();
+        list.retain(|w| !self.scratchpad.contains(w.hwnd));
+        if st.cfg.tiling.enabled {
+            list.retain(|w| !self.workspaces.is_just_hidden(w.hwnd, now));
+            let visible_hwnds: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
+            let reclaimed = self.workspaces.reclaim_visible(&visible_hwnds, now);
+            self.workspaces.mark_visible(&visible_hwnds, now);
+            if reclaimed {
+                let mut all = self.workspaces.hidden_windows();
+                all.extend(self.scratchpad.hidden_windows());
+                wins::save_hidden_file(&all);
+            }
+        }
         // From here on the others do not exist.
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
         st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
+        let prev_focus = self.focused_win;
+        let mut redirected: Vec<isize> = Vec::new();
+        if !self.windows_ready {
+            for (w, _) in self.lister.list(true) {
+                self.seen_windows.insert(w.hwnd);
+            }
+            for w in &list {
+                self.seen_windows.insert(w.hwnd);
+            }
+            self.windows_ready = true;
+        } else {
+            self.seen_windows.retain(|h| wins::exists(*h));
+            let new_indices: Vec<usize> = list
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| !self.seen_windows.contains(&w.hwnd) && !w.minimized && !st.away.contains(&w.hwnd))
+                .map(|(i, _)| i)
+                .collect();
+            if !new_indices.is_empty() && !self.run.trial && !self.run.hands_off {
+                let existing_open: Vec<(isize, isize)> = list
+                    .iter()
+                    .filter(|w| self.seen_windows.contains(&w.hwnd) && !w.minimized && !st.away.contains(&w.hwnd))
+                    .map(|w| (w.hwnd, w.monitor))
+                    .collect();
+                let target_mon = target_monitor_for_new_window(prev_focus, &existing_open, wins::monitor_at_cursor());
+                for i in new_indices {
+                    if list[i].monitor != target_mon {
+                        let will_tile = st.cfg.tiling.enabled && !self.game && wins::tileable(list[i].hwnd, &list[i].exe, &st.cfg.tiling.float_apps);
+                        if wins::move_to_monitor(list[i].hwnd, target_mon, will_tile) {
+                            list[i].monitor = target_mon;
+                            if will_tile {
+                                redirected.push(list[i].hwnd);
+                            }
+                        }
+                    }
+                }
+            }
+            for w in &list {
+                self.seen_windows.insert(w.hwnd);
+            }
+        }
         let pairs: Vec<(isize, String)> = list.iter().filter(|w| !st.away.contains(&w.hwnd)).map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
@@ -2479,7 +2872,10 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
-        self.tile_now();
+        self.tile_now_with(&redirected, prev_focus);
+        if !redirected.is_empty() && self.st.cfg.tiling.enabled {
+            self.after(Tick::Windows, 150);
+        }
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2487,6 +2883,7 @@ impl App {
             }
         }
         self.activated();
+        self.note_focus();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -2838,6 +3235,22 @@ impl App {
             What::Shortcuts => {
                 self.st.drafts.insert(Field::Shortcuts, TextBox::default());
                 self.set_field(Some(Field::Shortcuts));
+            }
+            What::WebApps => {
+                self.st.drafts.insert(Field::WebAppName, TextBox::default());
+                self.st.drafts.insert(Field::WebAppUrl, TextBox::default());
+                self.set_field(Some(Field::WebAppName));
+                self.backfill_webapp_icons();
+            }
+            What::Goals => {
+                self.st.goal_new = self.st.goals.goals.is_empty();
+                self.st.goal_sub_for = None;
+                self.st.goal_log_for = None;
+                if self.st.goal_new {
+                    self.set_field(Some(Field::GoalTitle));
+                } else {
+                    self.set_field(None);
+                }
             }
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
@@ -3577,11 +3990,24 @@ impl App {
             self.take_keys();
         }
         if was.tiling != now.tiling {
+            if self.scratchpad.refresh_backdrop(&now) {
+                for s in &self.screens {
+                    s.raise();
+                }
+            }
             if !now.tiling.enabled {
                 self.tiler.cleanup();
-                self.cancel(Tick::TileAnim);
+                self.tile_pacer.set_active(false);
+                self.workspaces.restore_all();
+                self.persist_hidden_windows();
+                if !self.run.trial && !self.run.hands_off && !self.game {
+                    self.tile_now();
+                }
+                self.dirty |= topic::APPS;
             } else {
+                self.st.desks = self.workspaces.desks();
                 self.tile_now();
+                self.dirty |= topic::APPS;
             }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
@@ -3707,6 +4133,11 @@ impl App {
         }
     }
 
+    pub fn goals_changed(&mut self) {
+        self.unsaved.goals = true;
+        self.after(Tick::Save, 400);
+        self.dirty |= topic::LISTS | topic::VIEW;
+    }
     pub fn save(&mut self) {
         let u = std::mem::take(&mut self.unsaved);
         let (st, to) = (&self.st, &self.writer);
@@ -3716,6 +4147,9 @@ impl App {
         }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();
+        }
+        if u.goals {
+            ok &= to.save(file(GOALS), &st.goals).is_ok();
         }
         if u.own {
             ok &= to.save(file(OWN), &st.own).is_ok();
@@ -3741,6 +4175,7 @@ impl App {
         match path.file_name().and_then(|n| n.to_str()) {
             Some(CONFIG) => u.config = true,
             Some(TODOS) => u.todos = true,
+            Some(GOALS) => u.goals = true,
             Some(OWN) => u.own = true,
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
@@ -3759,6 +4194,13 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if let Some(rec) = self.recorder.take() {
+            rec.stop_and_wait();
+        }
+        self.tile_pacer.set_active(false);
+        self.scratchpad.restore_all();
+        self.workspaces.restore_all();
+        self.persist_hidden_windows();
         self.tiler.cleanup();
         self.end_peek();
         wins::let_banner();
@@ -3921,5 +4363,20 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn target_monitor_prefers_focused_window_or_falls_back_to_cursor() {
+        // No open windows -> uses cursor monitor.
+        assert_eq!(target_monitor_for_new_window(None, &[], 2), 2);
+        assert_eq!(target_monitor_for_new_window(Some(10), &[], 2), 2);
+        // Open windows exist and one is focused -> uses focused window's monitor.
+        let open = [(10, 1), (20, 3)];
+        assert_eq!(target_monitor_for_new_window(Some(10), &open, 2), 1);
+        assert_eq!(target_monitor_for_new_window(Some(20), &open, 1), 3);
+        // Open windows exist but none is focused (e.g. desktop clicked) -> uses cursor monitor.
+        assert_eq!(target_monitor_for_new_window(None, &open, 2), 2);
+        // Focused window is closed/minimized/on another desktop -> uses cursor monitor.
+        assert_eq!(target_monitor_for_new_window(Some(99), &open, 2), 2);
     }
 }

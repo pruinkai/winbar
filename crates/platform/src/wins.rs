@@ -9,7 +9,7 @@ use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -243,6 +243,13 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn monitor_of(h: isize) -> isize {
     id_of(unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) })
 }
+pub fn monitor_at_cursor() -> isize {
+    let (x, y) = cursor_pos();
+    id_of(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+}
+pub fn is_desktop(h: isize) -> bool {
+    h == 0 || matches!(class(hwnd(h)).as_str(), "Progman" | "WorkerW")
+}
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
@@ -443,6 +450,96 @@ pub fn visible_rect(h: isize) -> Option<Rect> {
     }
 }
 
+/// Invisible resize-border margins around a window's visible DWM frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameMargins {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+fn clamp_margin(v: i32) -> i32 {
+    v.clamp(0, 32)
+}
+
+/// Restore a window if it is currently maximized.
+pub fn restore_if_zoomed(h: isize) {
+    if h == 0 {
+        return;
+    }
+    let w = hwnd(h);
+    unsafe {
+        if IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+    }
+}
+
+/// Query a window's invisible resize-border margins once so animation frames can reuse them
+/// without calling `GetWindowRect` / `DwmGetWindowAttribute` every VBlank.
+pub fn frame_margins(h: isize) -> FrameMargins {
+    if h == 0 {
+        return FrameMargins::default();
+    }
+    let w = hwnd(h);
+    unsafe {
+        let mut win = RECT::default();
+        if GetWindowRect(w, &mut win).is_err() {
+            return FrameMargins::default();
+        }
+        let mut vis = win;
+        let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
+        FrameMargins {
+            left: clamp_margin(vis.left - win.left),
+            top: clamp_margin(vis.top - win.top),
+            right: clamp_margin(win.right - vis.right),
+            bottom: clamp_margin(win.bottom - vis.bottom),
+        }
+    }
+}
+
+/// Apply a batch of window moves atomically using precomputed `FrameMargins` so animation
+/// frames skip per-window `GetWindowRect` / `DwmGetWindowAttribute` / `IsZoomed` queries.
+pub fn tile_batch_cached(moves: &[(isize, Rect, FrameMargins)]) {
+    if moves.is_empty() {
+        return;
+    }
+    let mut items: Vec<(HWND, i32, i32, i32, i32)> = Vec::with_capacity(moves.len());
+    for &(h, target, m) in moves {
+        if h == 0 {
+            continue;
+        }
+        let tx = target.x.round() as i32;
+        let ty = target.y.round() as i32;
+        let tw = target.w.round().max(1.0) as i32;
+        let th = target.h.round().max(1.0) as i32;
+        items.push((hwnd(h), tx - m.left, ty - m.top, tw + m.left + m.right, th + m.top + m.bottom));
+    }
+    if items.is_empty() {
+        return;
+    }
+    unsafe {
+        let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        if items.len() == 1 {
+            let (w, x, y, cw, ch) = items[0];
+            let _ = SetWindowPos(w, None, x, y, cw, ch, flags);
+            return;
+        }
+        let ok = BeginDeferWindowPos(items.len() as i32).ok().and_then(|mut hdwp| {
+            for &(w, x, y, cw, ch) in &items {
+                hdwp = DeferWindowPos(hdwp, w, None, x, y, cw, ch, flags).ok()?;
+            }
+            EndDeferWindowPos(hdwp).ok()
+        });
+        if ok.is_none() {
+            for (w, x, y, cw, ch) in items {
+                let _ = SetWindowPos(w, None, x, y, cw, ch, flags);
+            }
+        }
+    }
+}
+
 /// Move and resize a batch of windows so their visible DWM frames match their target rects.
 /// Uses `BeginDeferWindowPos` for atomic compositor updates, falling back per-window if needed.
 pub fn tile_batch(moves: &[(isize, Rect)]) {
@@ -462,10 +559,10 @@ pub fn tile_batch(moves: &[(isize, Rect)]) {
             }
             let mut vis = win;
             let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
-            let ml = (vis.left - win.left).max(0);
-            let mt = (vis.top - win.top).max(0);
-            let mr = (win.right - vis.right).max(0);
-            let mb = (win.bottom - vis.bottom).max(0);
+            let ml = clamp_margin(vis.left - win.left);
+            let mt = clamp_margin(vis.top - win.top);
+            let mr = clamp_margin(win.right - vis.right);
+            let mb = clamp_margin(win.bottom - vis.bottom);
             let tx = target.x.round() as i32;
             let ty = target.y.round() as i32;
             let tw = target.w.round().max(1.0) as i32;
@@ -532,6 +629,96 @@ pub fn set_corners(h: isize, corners: smooth_core::config::TileCorners) {
         smooth_core::config::TileCorners::Round => DWMWCP_ROUND,
     };
     let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const DWM_WINDOW_CORNER_PREFERENCE as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32) };
+}
+
+static OPACITY_CACHE: OnceLock<Mutex<HashMap<isize, u8>>> = OnceLock::new();
+static ADDED_LAYERED: OnceLock<Mutex<HashSet<isize>>> = OnceLock::new();
+
+fn opacity_cache() -> &'static Mutex<HashMap<isize, u8>> {
+    OPACITY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn added_layered() -> &'static Mutex<HashSet<isize>> {
+    ADDED_LAYERED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Set or reset the opacity (40.0..=100.0%) of a top-level window using `WS_EX_LAYERED` + `LWA_ALPHA`.
+/// Tracks windows to which Smooth added `WS_EX_LAYERED` so they are cleanly restored at 100%.
+pub fn set_opacity_f32(h: isize, percent: f32) {
+    if h == 0 {
+        return;
+    }
+    let clamped = percent.clamp(
+        smooth_core::config::Tiling::WINDOW_OPACITY_MIN as f32,
+        smooth_core::config::Tiling::WINDOW_OPACITY_MAX as f32,
+    );
+    let alpha: u8 = if clamped >= 99.8 {
+        255
+    } else {
+        ((clamped / 100.0) * 255.0).round().clamp(102.0, 254.0) as u8
+    };
+    if !exists(h) {
+        if let Ok(mut c) = opacity_cache().lock() {
+            c.remove(&h);
+        }
+        if let Ok(mut l) = added_layered().lock() {
+            l.remove(&h);
+        }
+        return;
+    }
+    let w = hwnd(h);
+    if alpha == 255 {
+        let was_modified = opacity_cache().lock().ok().and_then(|mut c| c.remove(&h)).is_some();
+        if !was_modified {
+            return;
+        }
+        unsafe {
+            let _ = SetLayeredWindowAttributes(w, COLORREF(0), 255, LWA_ALPHA);
+            let we_added = added_layered().lock().map(|mut l| l.remove(&h)).unwrap_or(false);
+            if we_added {
+                let ex = GetWindowLongW(w, GWL_EXSTYLE);
+                let _ = SetWindowLongW(w, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as i32));
+                let _ = SetWindowPos(
+                    w,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        }
+        return;
+    }
+    if let Ok(c) = opacity_cache().lock() {
+        if c.get(&h) == Some(&alpha) {
+            return;
+        }
+    }
+    unsafe {
+        let ex = GetWindowLongW(w, GWL_EXSTYLE);
+        if (ex & WS_EX_LAYERED.0 as i32) == 0 {
+            let _ = SetWindowLongW(w, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as i32);
+            if let Ok(mut l) = added_layered().lock() {
+                l.insert(h);
+            }
+        }
+        let _ = SetLayeredWindowAttributes(w, COLORREF(0), alpha, LWA_ALPHA);
+    }
+    if let Ok(mut c) = opacity_cache().lock() {
+        c.insert(h, alpha);
+    }
+}
+
+/// Integer-percent wrapper around `set_opacity_f32`.
+pub fn set_opacity(h: isize, percent: u8) {
+    set_opacity_f32(h, percent as f32);
+}
+
+/// Restore a window's opacity to 100% and remove `WS_EX_LAYERED` if Smooth added it.
+pub fn reset_opacity(h: isize) {
+    set_opacity(h, 100);
 }
 
 /// Move what is maximised to the room there is now, for each screen: its number, the old room and the new one. Windows does that by
@@ -658,6 +845,16 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// Move window `h` to `monitor`. If `restore` is `true`, clear the maximized flag so a window
+/// about to be tiled does not flash maximized on the destination monitor.
+pub fn move_to_monitor(h: isize, monitor: isize, restore: bool) -> bool {
+    let Some(work) = work_area(monitor) else { return false };
+    let Some(mut l) = landing(h, work.cx().round() as i32, work.cy().round() as i32) else { return false };
+    if restore {
+        l.maximized = false;
+    }
+    move_to(h, &l)
+}
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
@@ -682,6 +879,63 @@ pub fn minimize(h: isize) {
             let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
         }
     }
+}
+/// Hide a window asynchronously (used for instant native workspaces).
+pub fn hide(h: isize) {
+    if h != 0 {
+        unsafe {
+            let _ = ShowWindowAsync(hwnd(h), SW_HIDE);
+        }
+    }
+}
+/// Show a previously hidden workspace window asynchronously without stealing focus.
+pub fn show(h: isize, minimized: bool) {
+    if h != 0 {
+        unsafe {
+            let _ = ShowWindowAsync(hwnd(h), if minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNA });
+        }
+    }
+}
+/// Float a window above normal windows (`HWND_TOPMOST`) or restore normal Z-order (`HWND_NOTOPMOST`).
+pub fn set_topmost(h: isize, topmost: bool) {
+    if h != 0 {
+        unsafe {
+            let z = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let _ = SetWindowPos(hwnd(h), Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+fn hidden_file() -> std::path::PathBuf {
+    crate::util::data_dir().join("workspaces_hidden.txt")
+}
+/// Persist currently hidden workspace windows so `--guard` / `--restore` / next startup can
+/// always bring them back if Smooth exits abnormally.
+pub fn save_hidden_file(hidden: &[(isize, bool)]) {
+    let path = hidden_file();
+    if hidden.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let mut text = String::new();
+    for &(h, min) in hidden {
+        text.push_str(&format!("{h} {}\n", if min { 1 } else { 0 }));
+    }
+    let _ = std::fs::write(path, text);
+}
+/// Unhide any workspace windows recorded in `workspaces_hidden.txt` and remove the file.
+pub fn restore_hidden_file() {
+    let path = hidden_file();
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(h) = parts.next().and_then(|s| s.parse::<isize>().ok()) else { continue };
+        let min = parts.next().is_some_and(|s| s == "1");
+        if exists(h) {
+            set_topmost(h, false);
+            show(h, min);
+        }
+    }
+    let _ = std::fs::remove_file(path);
 }
 /// Win+Up and Win+Down, for a window that has the buttons for it.
 pub fn resize(h: isize, up: bool) {

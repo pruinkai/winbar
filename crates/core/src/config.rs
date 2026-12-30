@@ -334,6 +334,69 @@ pub struct Config {
     pub ai: Ai,
     pub tools: Tools,
     pub tiling: Tiling,
+    pub webapps: Vec<WebApp>,
+}
+
+/// A chromeless web app shortcut created through Smooth's Web App Creator.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebApp {
+    pub name: String,
+    pub url: String,
+    pub icon: String,
+}
+
+impl WebApp {
+    /// Normalize a user-supplied URL, prepending `https://` if no HTTP(S) scheme is present.
+    pub fn normalize_url(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        let url = if low.starts_with("https://") || low.starts_with("http://") {
+            trimmed.to_string()
+        } else if low.contains("://") {
+            return None;
+        } else {
+            format!("https://{trimmed}")
+        };
+        (!Self::host(&url).is_empty()).then_some(url)
+    }
+
+    /// Lowercase hostname extracted from a normalized URL (without port or path).
+    pub fn host(url: &str) -> String {
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        let bare = if let Some(b) = host.strip_prefix('[') {
+            b.split(']').next().unwrap_or("")
+        } else {
+            host.split(':').next().unwrap_or("")
+        };
+        bare.to_ascii_lowercase()
+    }
+
+    /// Safe lowercase slug used for icon filenames.
+    pub fn slug(name: &str) -> String {
+        let mut out = String::new();
+        let mut last_dash = false;
+        for ch in name.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch.to_ascii_lowercase());
+                last_dash = false;
+            } else if !out.is_empty() && !last_dash {
+                out.push('-');
+                last_dash = true;
+            }
+        }
+        let trimmed = out.trim_matches('-');
+        if trimmed.is_empty() {
+            "webapp".into()
+        } else {
+            trimmed.to_string()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,10 +412,19 @@ pub enum TileBind {
     Retile,
     Shortcuts,
     ToggleTiling,
+    ColorPicker,
+    Screenshot,
+    ScreenRecord,
+    Scratchpad,
+    Pin,
+    Terminal,
+    Browser,
+    FileManager,
+    Goals,
 }
 
 impl TileBind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 20] = [
         Self::Left,
         Self::Down,
         Self::Up,
@@ -364,6 +436,15 @@ impl TileBind {
         Self::Retile,
         Self::Shortcuts,
         Self::ToggleTiling,
+        Self::ColorPicker,
+        Self::Screenshot,
+        Self::ScreenRecord,
+        Self::Scratchpad,
+        Self::Pin,
+        Self::Terminal,
+        Self::Browser,
+        Self::FileManager,
+        Self::Goals,
     ];
 }
 
@@ -381,22 +462,40 @@ pub struct TilingKeys {
     pub retile: String,
     pub shortcuts: String,
     pub toggle_tiling: String,
+    pub color_picker: String,
+    pub screenshot: String,
+    pub screen_record: String,
+    pub scratchpad: String,
+    pub pin: String,
+    pub terminal: String,
+    pub browser: String,
+    pub file_manager: String,
+    pub goals: String,
 }
 
 impl Default for TilingKeys {
     fn default() -> Self {
         Self {
-            left: "H".into(),
-            right: "L".into(),
-            up: "K".into(),
-            down: "J".into(),
+            left: "Left".into(),
+            right: "Right".into(),
+            up: "Up".into(),
+            down: "Down".into(),
             close: "Q".into(),
             float: "F".into(),
             monocle: "M".into(),
-            toggle_split: "V".into(),
+            toggle_split: "J".into(),
             retile: "R".into(),
             shortcuts: "/".into(),
             toggle_tiling: "T".into(),
+            color_picker: "C".into(),
+            screenshot: "S".into(),
+            screen_record: "R".into(),
+            scratchpad: "S".into(),
+            pin: "P".into(),
+            terminal: "Enter".into(),
+            browser: "B".into(),
+            file_manager: "F".into(),
+            goals: "G".into(),
         }
     }
 }
@@ -415,6 +514,15 @@ impl TilingKeys {
             TileBind::Retile => &self.retile,
             TileBind::Shortcuts => &self.shortcuts,
             TileBind::ToggleTiling => &self.toggle_tiling,
+            TileBind::ColorPicker => &self.color_picker,
+            TileBind::Screenshot => &self.screenshot,
+            TileBind::ScreenRecord => &self.screen_record,
+            TileBind::Scratchpad => &self.scratchpad,
+            TileBind::Pin => &self.pin,
+            TileBind::Terminal => &self.terminal,
+            TileBind::Browser => &self.browser,
+            TileBind::FileManager => &self.file_manager,
+            TileBind::Goals => &self.goals,
         }
     }
 
@@ -431,25 +539,43 @@ impl TilingKeys {
             TileBind::Retile => &mut self.retile,
             TileBind::Shortcuts => &mut self.shortcuts,
             TileBind::ToggleTiling => &mut self.toggle_tiling,
+            TileBind::ColorPicker => &mut self.color_picker,
+            TileBind::Screenshot => &mut self.screenshot,
+            TileBind::ScreenRecord => &mut self.screen_record,
+            TileBind::Scratchpad => &mut self.scratchpad,
+            TileBind::Pin => &mut self.pin,
+            TileBind::Terminal => &mut self.terminal,
+            TileBind::Browser => &mut self.browser,
+            TileBind::FileManager => &mut self.file_manager,
+            TileBind::Goals => &mut self.goals,
         };
         *slot = key;
     }
 
     /// Virtual key codes in hook order:
-    /// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling]`.
-    pub fn vks(&self) -> [u16; 11] {
+    /// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager, goals]`.
+    pub fn vks(&self) -> [u16; 20] {
         [
-            key_name_to_vk(&self.left).unwrap_or(0x48),
-            key_name_to_vk(&self.right).unwrap_or(0x4C),
-            key_name_to_vk(&self.up).unwrap_or(0x4B),
-            key_name_to_vk(&self.down).unwrap_or(0x4A),
+            key_name_to_vk(&self.left).unwrap_or(0x25),
+            key_name_to_vk(&self.right).unwrap_or(0x27),
+            key_name_to_vk(&self.up).unwrap_or(0x26),
+            key_name_to_vk(&self.down).unwrap_or(0x28),
             key_name_to_vk(&self.close).unwrap_or(0x51),
             key_name_to_vk(&self.float).unwrap_or(0x46),
             key_name_to_vk(&self.monocle).unwrap_or(0x4D),
-            key_name_to_vk(&self.toggle_split).unwrap_or(0x56),
+            key_name_to_vk(&self.toggle_split).unwrap_or(0x4A),
             key_name_to_vk(&self.retile).unwrap_or(0x52),
             key_name_to_vk(&self.shortcuts).unwrap_or(0xBF),
             key_name_to_vk(&self.toggle_tiling).unwrap_or(0x54),
+            key_name_to_vk(&self.color_picker).unwrap_or(0x43),
+            key_name_to_vk(&self.screenshot).unwrap_or(0x53),
+            key_name_to_vk(&self.screen_record).unwrap_or(0x52),
+            key_name_to_vk(&self.scratchpad).unwrap_or(0x53),
+            key_name_to_vk(&self.pin).unwrap_or(0x50),
+            key_name_to_vk(&self.terminal).unwrap_or(0x0D),
+            key_name_to_vk(&self.browser).unwrap_or(0x42),
+            key_name_to_vk(&self.file_manager).unwrap_or(0x46),
+            key_name_to_vk(&self.goals).unwrap_or(0x47),
         ]
     }
 }
@@ -540,6 +666,25 @@ choice!(
     TileCorners { Default, Square, Small, Round }
 );
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScratchpadBlur {
+    Off,
+    Soft,
+    #[default]
+    Acrylic,
+}
+
+/// DWM system backdrop blur applied to active or inactive windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowBlur {
+    #[default]
+    Off,
+    Mica,
+    Acrylic,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tiling {
@@ -552,12 +697,20 @@ pub struct Tiling {
     pub active_border_colour: String,
     /// `"default"` = Windows default, `"off"` = hidden, `"subtle"` = dimmed accent, or `#rrggbb`.
     pub inactive_border_colour: String,
+    pub active_opacity: u8,
+    pub inactive_opacity: u8,
+    pub active_blur: WindowBlur,
+    pub inactive_blur: WindowBlur,
     pub lock_borders: bool,
     pub border_grab: u16,
     pub resize_step: u16,
     pub focus_follows_mouse: bool,
     pub warp_cursor: bool,
     pub hide_cursor_on_key: bool,
+    pub scratchpad_backdrop: bool,
+    pub scratchpad_blur: ScratchpadBlur,
+    pub scratchpad_opacity: u8,
+    pub scratchpad_warp_cursor: bool,
     pub float_apps: Vec<String>,
     pub keys: TilingKeys,
 }
@@ -569,6 +722,9 @@ impl Tiling {
     pub const GRAB_MAX: u16 = 14;
     pub const STEP_MIN: u16 = 2;
     pub const STEP_MAX: u16 = 15;
+    pub const SCRATCHPAD_OPACITY_MAX: u8 = 90;
+    pub const WINDOW_OPACITY_MIN: u8 = 40;
+    pub const WINDOW_OPACITY_MAX: u8 = 100;
 }
 
 impl Default for Tiling {
@@ -581,12 +737,20 @@ impl Default for Tiling {
             active_border: true,
             active_border_colour: String::new(),
             inactive_border_colour: "default".into(),
+            active_opacity: 100,
+            inactive_opacity: 100,
+            active_blur: WindowBlur::Off,
+            inactive_blur: WindowBlur::Off,
             lock_borders: true,
             border_grab: 5,
             resize_step: 5,
             focus_follows_mouse: true,
             warp_cursor: true,
             hide_cursor_on_key: true,
+            scratchpad_backdrop: true,
+            scratchpad_blur: ScratchpadBlur::Acrylic,
+            scratchpad_opacity: 30,
+            scratchpad_warp_cursor: true,
             float_apps: vec![],
             keys: TilingKeys::default(),
         }
@@ -599,6 +763,8 @@ pub enum Tool {
     TaskManager,
     Files,
     Settings,
+    Terminal,
+    Browser,
 }
 /// Those programs. Empty is the one of Windows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -608,6 +774,8 @@ pub struct Tools {
     pub file_manager: String,
     /// Gets the address of the page, such as `ms-settings:display`.
     pub settings: String,
+    pub terminal: String,
+    pub browser: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -615,6 +783,8 @@ impl Tools {
             Tool::TaskManager => &mut self.task_manager,
             Tool::Files => &mut self.file_manager,
             Tool::Settings => &mut self.settings,
+            Tool::Terminal => &mut self.terminal,
+            Tool::Browser => &mut self.browser,
         }
     }
     /// The path of the program that was chosen. "Copy as path" puts quotes around it.
@@ -623,6 +793,8 @@ impl Tools {
             Tool::TaskManager => &self.task_manager,
             Tool::Files => &self.file_manager,
             Tool::Settings => &self.settings,
+            Tool::Terminal => &self.terminal,
+            Tool::Browser => &self.browser,
         };
         Some(p.trim().trim_matches('"').trim()).filter(|p| !p.is_empty())
     }
@@ -723,6 +895,8 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    /// Automatically follow the wallpaper for dark/light mode, accent, and tile borders.
+    pub wallpaper_theme: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1381,6 +1555,7 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            wallpaper_theme: false,
         }
     }
 }
@@ -1389,7 +1564,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Desktops, Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1642,6 +1817,7 @@ impl Config {
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
             tiling: section(&t, "tiling"),
+            webapps: t.get("webapps").cloned().and_then(|v| v.try_into().ok()).unwrap_or_default(),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1691,6 +1867,8 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.tiling.active_opacity = self.tiling.active_opacity.clamp(Tiling::WINDOW_OPACITY_MIN, Tiling::WINDOW_OPACITY_MAX);
+        self.tiling.inactive_opacity = self.tiling.inactive_opacity.clamp(Tiling::WINDOW_OPACITY_MIN, Tiling::WINDOW_OPACITY_MAX);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -2009,17 +2187,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Desktops, Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
-        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
+        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Disk));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Desktops, Memory, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Desktops, Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -2175,5 +2353,29 @@ mod tests {
         assert_eq!(keys.vks()[4], 0x51); // Falls back to Q
         keys.close = "w".into();
         assert_eq!(keys.vks()[4], 0x57); // W
+    }
+    #[test]
+    fn webapp_url_host_and_slug() {
+        assert_eq!(WebApp::normalize_url("music.youtube.com"), Some("https://music.youtube.com".into()));
+        assert_eq!(WebApp::normalize_url("http://localhost:3000/app"), Some("http://localhost:3000/app".into()));
+        assert_eq!(WebApp::normalize_url("   "), None);
+        assert_eq!(WebApp::normalize_url("ftp://example.com"), None);
+        assert_eq!(WebApp::normalize_url("two words"), None);
+        assert_eq!(WebApp::host("https://Music.YouTube.com:443/library?x=1"), "music.youtube.com");
+        assert_eq!(WebApp::slug("YouTube Music!"), "youtube-music");
+        assert_eq!(WebApp::slug("!!!"), "webapp");
+    }
+    #[test]
+    fn window_appearance_defaults_and_clamping() {
+        let d = Tiling::default();
+        assert_eq!(d.active_opacity, 100);
+        assert_eq!(d.inactive_opacity, 100);
+        assert_eq!(d.active_blur, WindowBlur::Off);
+        assert_eq!(d.inactive_blur, WindowBlur::Off);
+        let c = Config::parse("[tiling]\nactive_opacity = 0\ninactive_opacity = 150\nactive_blur = \"mica\"\ninactive_blur = \"acrylic\"\n");
+        assert_eq!(c.tiling.active_opacity, Tiling::WINDOW_OPACITY_MIN);
+        assert_eq!(c.tiling.inactive_opacity, Tiling::WINDOW_OPACITY_MAX);
+        assert_eq!(c.tiling.active_blur, WindowBlur::Mica);
+        assert_eq!(c.tiling.inactive_blur, WindowBlur::Acrylic);
     }
 }

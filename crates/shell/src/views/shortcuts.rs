@@ -1,4 +1,4 @@
-//! Searchable keyboard shortcuts overlay (Alt + /).
+//! Searchable keyboard shortcuts overlay (Win + /).
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::{plural, tr};
@@ -48,7 +48,7 @@ pub fn draw(ui: &mut Ui) {
     let cw = ui.p.measure(&count, 11.5, 400) + 4.0;
     ui.right(&count, foot.cut_right(cw), 11.5, 400, c.faint);
 
-    let toggle_key = format!("Alt + {}", keys.shortcuts);
+    let toggle_key = format!("Win + {}", keys.shortcuts);
     let esc_label = if query.is_empty() { tr("Close") } else { tr("Clear") };
     for (key, what) in [(toggle_key.as_str(), tr("Toggle")), ("Esc", esc_label)] {
         let kw = ui.p.measure(key, 11.0, 600) + 12.0;

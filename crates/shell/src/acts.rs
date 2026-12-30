@@ -94,6 +94,11 @@ impl App {
     }
     /// So many desktops further, but not past the last or the first one.
     pub fn next_desk(&mut self, by: isize) {
+        if self.st.cfg.tiling.enabled {
+            let to = (self.workspaces.active() as isize + by).clamp(0, self.workspaces.len() as isize - 1) as usize;
+            self.switch_workspace(to);
+            return;
+        }
         let now = self.st.desks.shown as isize;
         let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
         if to != now {
@@ -282,9 +287,12 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Desktop(n) if self.st.cfg.tiling.enabled => self.switch_workspace(n),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
+            Act::NewDesktop if self.st.cfg.tiling.enabled => self.add_workspace(),
             Act::NewDesktop => self.at_desks(desks::add),
+            Act::CloseDesktop if self.st.cfg.tiling.enabled => self.close_workspace(),
             Act::CloseDesktop => self.at_desks(desks::close),
             Act::TaskView => self.at_desks(desks::task_view),
             Act::EmptyRecycleBin => {
@@ -764,6 +772,188 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::ScreenRecord => self.toggle_recording(),
+            Act::CreateWebApp => {
+                let name = self.st.draft(Field::WebAppName).trim().to_string();
+                let url = self.st.draft(Field::WebAppUrl).trim().to_string();
+                let pref = self.st.cfg.tools.chosen(Tool::Browser).map(str::to_string);
+                match crate::webapps::create(&name, &url, pref.as_deref(), &self.link) {
+                    Ok(app) => {
+                        let shown = app.name.clone();
+                        self.set(move |c| {
+                            c.webapps.retain(|w| !w.name.eq_ignore_ascii_case(&app.name));
+                            c.webapps.push(app.clone());
+                        });
+                        self.st.drafts.insert(Field::WebAppName, TextBox::default());
+                        self.st.drafts.insert(Field::WebAppUrl, TextBox::default());
+                        self.set_field(Some(Field::WebAppName));
+                        crate::webapps::refresh_apps(&self.link);
+                        self.dirty |= topic::VIEW | topic::EDIT;
+                        self.say(tr("Web app created"), &shown);
+                    }
+                    Err(e) => self.say(tr("Web apps"), &e),
+                }
+            }
+            Act::LaunchWebApp(i) => {
+                if let Some(app) = self.st.cfg.webapps.get(i).cloned() {
+                    let pref = self.st.cfg.tools.chosen(Tool::Browser).map(str::to_string);
+                    self.close(false);
+                    crate::webapps::launch(&app, pref.as_deref());
+                }
+            }
+            Act::RefreshWebAppIcon(i) => {
+                if let Some(app) = self.st.cfg.webapps.get(i).cloned() {
+                    let pref = self.st.cfg.tools.chosen(Tool::Browser).map(str::to_string);
+                    crate::webapps::refresh_icon(&app, pref.as_deref(), &self.link);
+                    self.say(tr("Web apps"), &format!("Extracting favicon for {}", app.name));
+                }
+            }
+            Act::DeleteWebApp(i) => {
+                if i < self.st.cfg.webapps.len() {
+                    let removed = self.st.cfg.webapps[i].clone();
+                    crate::webapps::remove(&removed);
+                    self.set(move |c| {
+                        if i < c.webapps.len() {
+                            c.webapps.remove(i);
+                        }
+                    });
+                    crate::webapps::refresh_apps(&self.link);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::GoalToggleNew => {
+                self.st.goal_new ^= true;
+                if self.st.goal_new {
+                    self.set_field(Some(Field::GoalTitle));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::GoalPresetTime(val) => {
+                self.st.drafts.insert(Field::GoalTimeframe, TextBox { text: val.into(), caret: val.len(), anchor: val.len(), preedit: None });
+                self.dirty |= topic::EDIT | topic::VIEW;
+            }
+            Act::GoalCreate => {
+                let title = self.st.draft(Field::GoalTitle).trim().to_string();
+                let target_raw = self.st.draft(Field::GoalTarget).trim().to_string();
+                let tf_raw = self.st.draft(Field::GoalTimeframe).trim().to_string();
+                if title.is_empty() {
+                    self.say(tr("Monetary goals"), "Enter a goal name");
+                } else if let Some((cents, cur)) = smooth_core::goals::parse_money(&target_raw) {
+                    if cents <= 0 {
+                        self.say(tr("Monetary goals"), "Target must be greater than zero");
+                    } else {
+                        let today = self.st.today();
+                        let tf = if tf_raw.is_empty() { "30d" } else { tf_raw.as_str() };
+                        if let Some(deadline) = smooth_core::goals::parse_timeframe(tf, today) {
+                            if let Some(sym) = cur {
+                                self.st.goals.currency = sym.into();
+                            }
+                            self.st.goals.add_goal(title, cents, today, deadline);
+                            self.st.drafts.insert(Field::GoalTitle, TextBox::default());
+                            self.st.drafts.insert(Field::GoalTarget, TextBox::default());
+                            self.st.drafts.insert(Field::GoalTimeframe, TextBox::default());
+                            self.st.goal_new = false;
+                            self.set_field(None);
+                            self.goals_changed();
+                        } else {
+                            self.say(tr("Monetary goals"), "Use a timeframe like 30d, 3m, year, or YYYY-MM-DD");
+                        }
+                    }
+                } else {
+                    self.say(tr("Monetary goals"), "Enter a valid target amount (e.g. 10000 or 10k)");
+                }
+            }
+            Act::GoalDelete(gid) => {
+                if self.st.goals.delete_goal(gid) {
+                    if self.st.goal_sub_for == Some(gid) {
+                        self.st.goal_sub_for = None;
+                    }
+                    if self.st.goal_log_for.is_some_and(|(id, _)| id == gid) {
+                        self.st.goal_log_for = None;
+                    }
+                    self.goals_changed();
+                }
+            }
+            Act::GoalCycleCurrency => {
+                self.st.goals.cycle_currency();
+                self.goals_changed();
+            }
+            Act::GoalStartSub(gid) => {
+                if self.st.goal_sub_for == Some(gid) {
+                    self.st.goal_sub_for = None;
+                    self.set_field(None);
+                } else {
+                    self.st.goal_sub_for = Some(gid);
+                    self.st.goal_log_for = None;
+                    self.st.drafts.insert(Field::SubGoalTitle, TextBox::default());
+                    self.st.drafts.insert(Field::SubGoalTarget, TextBox::default());
+                    self.set_field(Some(Field::SubGoalTitle));
+                }
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::GoalCreateSub(gid) => {
+                let title = self.st.draft(Field::SubGoalTitle).trim().to_string();
+                let target_raw = self.st.draft(Field::SubGoalTarget).trim().to_string();
+                if title.is_empty() {
+                    self.say(tr("Monetary goals"), "Enter a sub-goal name");
+                } else if let Some((cents, _)) = smooth_core::goals::parse_money(&target_raw) {
+                    if self.st.goals.add_subgoal(gid, title, cents.max(0)).is_some() {
+                        self.st.drafts.insert(Field::SubGoalTitle, TextBox::default());
+                        self.st.drafts.insert(Field::SubGoalTarget, TextBox::default());
+                        self.st.goal_sub_for = None;
+                        self.set_field(None);
+                        self.goals_changed();
+                    }
+                } else {
+                    self.say(tr("Monetary goals"), "Enter a valid sub-goal amount");
+                }
+            }
+            Act::GoalDeleteSub(gid, sid) => {
+                if self.st.goals.delete_subgoal(gid, sid) {
+                    if self.st.goal_log_for == Some((gid, Some(sid))) {
+                        self.st.goal_log_for = None;
+                    }
+                    self.goals_changed();
+                }
+            }
+            Act::GoalToggleSub(gid, sid) => {
+                if self.st.goals.toggle_subgoal_complete(gid, sid) {
+                    self.goals_changed();
+                }
+            }
+            Act::GoalStartLog(gid, sid) => {
+                let target = (gid, sid);
+                if self.st.goal_log_for == Some(target) {
+                    self.st.goal_log_for = None;
+                    self.set_field(None);
+                } else {
+                    self.st.goal_log_for = Some(target);
+                    self.st.goal_sub_for = None;
+                    self.st.drafts.insert(Field::GoalLog, TextBox::default());
+                    self.set_field(Some(Field::GoalLog));
+                }
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::GoalLogDelta(gid, sid, cents) => {
+                if self.st.goals.log_amount(gid, sid, cents) {
+                    self.goals_changed();
+                }
+            }
+            Act::GoalLogSubmit => {
+                if let Some((gid, sid)) = self.st.goal_log_for {
+                    let raw = self.st.draft(Field::GoalLog).trim().to_string();
+                    if let Some((cents, _)) = smooth_core::goals::parse_money(&raw) {
+                        if self.st.goals.log_amount(gid, sid, cents) {
+                            self.st.drafts.insert(Field::GoalLog, TextBox::default());
+                            self.st.goal_log_for = None;
+                            self.set_field(None);
+                            self.goals_changed();
+                        }
+                    } else {
+                        self.say(tr("Monetary goals"), "Enter a valid amount (e.g. 250 or -50)");
+                    }
+                }
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -1009,6 +1199,36 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Shortcuts => {}
+            Field::WebAppName => {
+                if !self.st.draft(Field::WebAppUrl).trim().is_empty() {
+                    self.act(Act::CreateWebApp, self.keyboard());
+                } else {
+                    self.set_field(Some(Field::WebAppUrl));
+                }
+            }
+            Field::WebAppUrl => self.act(Act::CreateWebApp, self.keyboard()),
+            Field::GoalTitle => {
+                if !self.st.draft(Field::GoalTarget).trim().is_empty() {
+                    self.act(Act::GoalCreate, self.keyboard());
+                } else {
+                    self.set_field(Some(Field::GoalTarget));
+                }
+            }
+            Field::GoalTarget => {
+                if !self.st.draft(Field::GoalTimeframe).trim().is_empty() {
+                    self.act(Act::GoalCreate, self.keyboard());
+                } else {
+                    self.set_field(Some(Field::GoalTimeframe));
+                }
+            }
+            Field::GoalTimeframe => self.act(Act::GoalCreate, self.keyboard()),
+            Field::SubGoalTitle => self.set_field(Some(Field::SubGoalTarget)),
+            Field::SubGoalTarget => {
+                if let Some(gid) = self.st.goal_sub_for {
+                    self.act(Act::GoalCreateSub(gid), self.keyboard());
+                }
+            }
+            Field::GoalLog => self.act(Act::GoalLogSubmit, self.keyboard()),
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

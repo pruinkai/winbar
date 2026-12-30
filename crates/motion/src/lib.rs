@@ -185,7 +185,7 @@ impl Motion {
     }
     /// Tiled windows gliding to their new places.
     pub fn tile(&self) -> Option<Spring> {
-        self.spring(18.0, 0.86)
+        self.spring(24.0, 0.96)
     }
     /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
     pub fn verse(&self) -> (Option<Spring>, Duration) {

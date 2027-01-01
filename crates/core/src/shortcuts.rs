@@ -21,7 +21,8 @@ fn s(
     Shortcut { keys: keys.into(), title: title.into(), detail: detail.into(), category, keywords }
 }
 
-pub fn all(k: &TilingKeys, apps: &[AppShortcut]) -> Vec<Shortcut> {
+pub fn all(k: &TilingKeys, apps: &[AppShortcut], is_german: bool) -> Vec<Shortcut> {
+    let above_tab = if is_german { "^" } else { "`" };
     let mut list = vec![
         // Shell & Panels
         s("Win / Ctrl + Esc", "Start and search", "Search apps, files, calculations, settings, and the web", "Shell & Panels", "launcher menu"),
@@ -99,8 +100,8 @@ pub fn all(k: &TilingKeys, apps: &[AppShortcut]) -> Vec<Shortcut> {
         s("Win + Shift + 1…9", "New window of bar app", "Open an additional window of that app (when tiling is off)", "Windows & Switcher", "taskbar launch"),
         s("Alt + Tab", "Switch windows", "Live window switcher; type to filter or press 1–9 to jump", "Windows & Switcher", "task switcher"),
         s("Alt + Shift + Tab", "Switch windows backwards", "Move backwards through the live window switcher", "Windows & Switcher", "task switcher"),
-        s("Alt + `", "Switch windows of same app", "Cycle windows of the currently focused application (key above Tab)", "Windows & Switcher", "same app switcher"),
-        s("Alt + Shift + `", "Same app backwards", "Cycle windows of the focused application backwards", "Windows & Switcher", "same app switcher"),
+        s(format!("Alt + {above_tab}"), "Switch windows of same app", "Cycle windows of the currently focused application (key above Tab)", "Windows & Switcher", "same app switcher"),
+        s(format!("Alt + Shift + {above_tab}"), "Same app backwards", "Cycle windows of the focused application backwards", "Windows & Switcher", "same app switcher"),
         s("Arrows", "Navigate switcher", "Move selection left, right, up, or down while Alt+Tab is open", "Windows & Switcher", "task switcher select"),
         s("1…9", "Jump to window in switcher", "Switch directly to the 1st–9th window (when filter is empty)", "Windows & Switcher", "task switcher jump"),
         s("Type / Backspace", "Filter switcher", "Type to filter open windows by app or title while Alt+Tab is open", "Windows & Switcher", "task switcher search"),
@@ -143,8 +144,8 @@ pub fn all(k: &TilingKeys, apps: &[AppShortcut]) -> Vec<Shortcut> {
     list
 }
 
-pub fn search(query: &str, keys: &TilingKeys, apps: &[AppShortcut]) -> Vec<Shortcut> {
-    let list = all(keys, apps);
+pub fn search(query: &str, keys: &TilingKeys, apps: &[AppShortcut], is_german: bool) -> Vec<Shortcut> {
+    let list = all(keys, apps, is_german);
     let tokens: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
     if tokens.is_empty() {
         return list;
@@ -180,34 +181,34 @@ mod tests {
     #[test]
     fn empty_query_returns_all() {
         let k = TilingKeys::default();
-        assert_eq!(search("", &k, &[]).len(), all(&k, &[]).len());
-        assert_eq!(search("   ", &k, &[]).len(), all(&k, &[]).len());
+        assert_eq!(search("", &k, &[], false).len(), all(&k, &[], false).len());
+        assert_eq!(search("   ", &k, &[], false).len(), all(&k, &[], false).len());
     }
 
     #[test]
     fn filters_and_ranks_matches() {
         let k = TilingKeys::default();
-        let hypr = search("hyprland", &k, &[]);
+        let hypr = search("hyprland", &k, &[], false);
         assert!(hypr.len() >= 11);
         assert!(hypr.iter().all(|s| s.category == "Tiling"));
 
-        let swap = search("win swap", &k, &[]);
+        let swap = search("win swap", &k, &[], false);
         assert_eq!(swap.len(), 2);
         assert_eq!(swap[0].title, "Swap tiled window");
         assert_eq!(swap[1].title, "Swap tiled windows");
 
-        let monocle = search("monocle", &k, &[]);
+        let monocle = search("monocle", &k, &[], false);
         assert_eq!(monocle.len(), 1);
         assert_eq!(monocle[0].keys, "Win + M");
 
-        let clip = search("clipboard", &k, &[]);
+        let clip = search("clipboard", &k, &[], false);
         assert!(clip.iter().any(|s| s.keys == "Win + V"));
         assert!(clip.iter().any(|s| s.keys == "Ctrl + Tab"));
 
-        assert!(search("volume", &k, &[]).iter().any(|s| s.keys == "Volume Up / Down / Mute"));
-        assert!(search("yt", &k, &[]).iter().any(|s| s.title == "Web search prefixes"));
+        assert!(search("volume", &k, &[], false).iter().any(|s| s.keys == "Volume Up / Down / Mute"));
+        assert!(search("yt", &k, &[], false).iter().any(|s| s.title == "Web search prefixes"));
 
-        assert!(search("xyznonexistenttoken", &k, &[]).is_empty());
+        assert!(search("xyznonexistenttoken", &k, &[], false).is_empty());
     }
 
     #[test]
@@ -218,7 +219,7 @@ mod tests {
             AppShortcut { app: "calc.exe".into(), name: String::new(), mods: AppShortcut::MOD_CTRL | AppShortcut::MOD_ALT, key: "C".into() },
             AppShortcut { app: "ignored.exe".into(), name: "Ignored".into(), mods: 0, key: "X".into() },
         ];
-        let hits = search("App Shortcuts", &k, &apps);
+        let hits = search("App Shortcuts", &k, &apps, false);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].keys, "Win + Alt + N");
         assert_eq!(hits[0].title, "Notepad");
@@ -229,7 +230,16 @@ mod tests {
     #[test]
     fn reflects_rebound_keys() {
         let k = TilingKeys { close: "W".into(), ..Default::default() };
-        let hits = search("win w", &k, &[]);
+        let hits = search("win w", &k, &[], false);
         assert!(hits.iter().any(|s| s.title == "Close focused window" && s.keys == "Win + W"));
+    }
+
+    #[test]
+    fn reflects_german_layout() {
+        let k = TilingKeys::de();
+        let list = all(&k, &[], true);
+        assert!(list.iter().any(|s| s.title == "Keyboard shortcuts" && s.keys == "Win + -"));
+        assert!(list.iter().any(|s| s.title == "Switch windows of same app" && s.keys == "Alt + ^"));
+        assert!(list.iter().any(|s| s.title == "Same app backwards" && s.keys == "Alt + Shift + ^"));
     }
 }

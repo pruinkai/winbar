@@ -496,7 +496,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app", "tiling.layout"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -1379,6 +1379,31 @@ fn keys(l: &mut List) {
     let tk = &cfg.tiling.keys;
     l.section(tr("Tiling shortcuts"));
     l.toggle(tr("Window tiling"), tr("Off uses regular Windows window management"), cfg.tiling.enabled, |c| c.tiling.enabled ^= true);
+    let cur_layout = cfg.tiling.layout;
+    let detected = st.german_keyboard;
+    let is_de = st.german_shortcuts();
+    let auto_label = if detected { tr("Auto (German)") } else { tr("Auto (US)") };
+    let layout_sub = if is_de {
+        tr("Uses Win + - for shortcuts, Win + Y to retile, and Win + O for scratchpad")
+    } else {
+        tr("Uses Win + / for shortcuts, Win + R to retile, and Win + S for scratchpad")
+    };
+    let set_layout = |to: ShortcutLayout| {
+        Act::Set(Rc::new(move |c| {
+            c.tiling.layout = to;
+            c.tiling.keys = TilingKeys::for_layout(to.is_german(detected));
+        }))
+    };
+    if let Some(q) = l.row(tr("Keyboard layout"), layout_sub, 340.0) {
+        l.ui.segments(
+            rect(q.right() - 340.0, q.cy() - 18.0, 340.0, 36.0),
+            &[
+                (auto_label.into(), cur_layout == ShortcutLayout::Auto, set_layout(ShortcutLayout::Auto)),
+                (tr("English (US)").into(), cur_layout == ShortcutLayout::Us, set_layout(ShortcutLayout::Us)),
+                (tr("German (DE)").into(), cur_layout == ShortcutLayout::De, set_layout(ShortcutLayout::De)),
+            ],
+        );
+    }
     l.note(tr("Click a binding and press a new key. Press Esc to cancel."));
     for bind in TileBind::ALL {
         let (title, sub) = match bind {
@@ -1413,11 +1438,16 @@ fn keys(l: &mut List) {
             l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, &label, if active { Kind::Primary } else { Kind::Normal }, Act::Rebind(bind));
         }
     }
+    let reset_sub = if is_de {
+        tr("Restore default German Win + Arrows / Q / F / M / J / Y / - / T / O bindings")
+    } else {
+        tr("Restore default US Win + Arrows / Q / F / M / J / R / / / T / S bindings")
+    };
     l.button(
         tr("Reset tiling shortcuts"),
-        tr("Restore default Win + Arrows / Q / F / M / J / R / / / T bindings"),
+        reset_sub,
         tr("Reset"),
-        Act::Set(Rc::new(|c| c.tiling.keys = TilingKeys::default())),
+        Act::Set(Rc::new(move |c| c.tiling.keys = TilingKeys::for_layout(is_de))),
     );
     l.section(tr("All shortcuts"));
     let search_sub = format!("Press Win + {} anywhere to search Winbar and tiling shortcuts", tk.shortcuts);

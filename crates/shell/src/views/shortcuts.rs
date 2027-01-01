@@ -40,8 +40,9 @@ pub fn draw(ui: &mut Ui) {
     let query = st.draft(Field::Shortcuts);
     let keys = &st.cfg.tiling.keys;
     let apps = &st.cfg.general.app_shortcuts;
-    let total = shortcuts::all(keys, apps).len();
-    let hits = shortcuts::search(query, keys, apps);
+    let is_de = st.german_shortcuts();
+    let total = shortcuts::all(keys, apps, is_de).len();
+    let hits = shortcuts::search(query, keys, apps, is_de);
 
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
@@ -70,7 +71,7 @@ pub fn draw(ui: &mut Ui) {
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let hits = shortcuts::search(st.draft(Field::Shortcuts), &st.cfg.tiling.keys, &st.cfg.general.app_shortcuts);
+    let hits = shortcuts::search(st.draft(Field::Shortcuts), &st.cfg.tiling.keys, &st.cfg.general.app_shortcuts, st.german_shortcuts());
     let mut a = ui.p.area();
     a.cut_top(4.0);
     let mut last_cat = "";

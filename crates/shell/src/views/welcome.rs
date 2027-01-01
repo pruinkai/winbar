@@ -1,12 +1,12 @@
 //! The first run: three short questions and nothing else.
 use crate::state::*;
 use crate::ui::*;
-use winbar_core::config::{Edge, Theme};
+use winbar_core::config::{Edge, ShortcutLayout, Theme, TilingKeys};
 use winbar_core::i18n::tr;
 use winbar_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub const SIZE: (f32, f32) = (520.0, 456.0);
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
@@ -52,6 +52,25 @@ pub fn draw(ui: &mut Ui, step: u8) {
             let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
             let edges = [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)];
             ui.segments(a.cut_top(42.0), &edges.map(|(name, to)| (name.into(), e == to, set(to))));
+            a.cut_top(14.0);
+            ui.text(tr("Keyboard shortcuts"), a.cut_top(26.0), 12.5, 600, c.dim);
+            let cur_layout = st.cfg.tiling.layout;
+            let detected = st.german_keyboard;
+            let auto_label = if detected { tr("Auto (German)") } else { tr("Auto (US)") };
+            let set_layout = |to: ShortcutLayout| {
+                Act::Set(Rc::new(move |c| {
+                    c.tiling.layout = to;
+                    c.tiling.keys = TilingKeys::for_layout(to.is_german(detected));
+                }))
+            };
+            ui.segments(
+                a.cut_top(42.0),
+                &[
+                    (auto_label.into(), cur_layout == ShortcutLayout::Auto, set_layout(ShortcutLayout::Auto)),
+                    (tr("English (US)").into(), cur_layout == ShortcutLayout::Us, set_layout(ShortcutLayout::Us)),
+                    (tr("German (DE)").into(), cur_layout == ShortcutLayout::De, set_layout(ShortcutLayout::De)),
+                ],
+            );
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }

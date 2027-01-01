@@ -456,6 +456,10 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.german_keyboard = os::keyboard::is_german();
+        if !st.cfg.general.welcomed && st.cfg.tiling.layout == winbar_core::config::ShortcutLayout::Auto && st.cfg.tiling.keys == winbar_core::config::TilingKeys::default() {
+            st.cfg.tiling.keys = winbar_core::config::TilingKeys::for_layout(st.german_keyboard);
+        }
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));

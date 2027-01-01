@@ -38,6 +38,16 @@ pub fn ids() -> Vec<isize> {
     all[..n.clamp(0, 64) as usize].iter().map(|k| k.0 as isize).collect()
 }
 
+/// Whether the active (or default) Windows keyboard layout is German (QWERTZ).
+pub fn is_german() -> bool {
+    let primary_lang = |id: usize| (id & 0x3FF) == 0x07; // LANG_GERMAN
+    let current = unsafe { GetKeyboardLayout(0) }.0 as usize;
+    if current != 0 && primary_lang(current) {
+        return true;
+    }
+    ids().first().is_some_and(|&id| primary_lang(id as usize))
+}
+
 fn locale(id: isize, what: u32) -> String {
     let (mut name, mut b) = ([0u16; 85], [0u16; 128]);
     unsafe {

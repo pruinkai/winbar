@@ -479,6 +479,13 @@ pub struct TilingKeys {
 
 impl Default for TilingKeys {
     fn default() -> Self {
+        Self::us()
+    }
+}
+
+impl TilingKeys {
+    /// Default shortcuts optimized for English (US) ANSI keyboards.
+    pub fn us() -> Self {
         Self {
             left: "Left".into(),
             right: "Right".into(),
@@ -501,9 +508,28 @@ impl Default for TilingKeys {
             file_manager: "F".into(),
         }
     }
-}
 
-impl TilingKeys {
+    /// Shortcuts optimized for German (QWERTZ) keyboards and Windows:
+    /// - `Win + -` sits where US `/` is (unshifted next to Right Shift).
+    /// - `Win + Y` sits bottom-left next to Win on QWERTZ (keeps `Win + R` for Run).
+    /// - `Win + O` / `Win + Ctrl + O` avoids Windows `Win + S` Search conflicts.
+    pub fn de() -> Self {
+        Self {
+            shortcuts: "-".into(),
+            retile: "Y".into(),
+            scratchpad: "O".into(),
+            ..Self::us()
+        }
+    }
+
+    pub fn for_layout(german: bool) -> Self {
+        if german {
+            Self::de()
+        } else {
+            Self::us()
+        }
+    }
+
     pub fn get(&self, b: TileBind) -> &str {
         match b {
             TileBind::Left => &self.left,
@@ -685,10 +711,31 @@ pub enum WindowBlur {
     Acrylic,
 }
 
+/// Keyboard shortcut preset layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShortcutLayout {
+    #[default]
+    Auto,
+    Us,
+    De,
+}
+
+impl ShortcutLayout {
+    pub fn is_german(self, detected_german: bool) -> bool {
+        match self {
+            Self::Auto => detected_german,
+            Self::Us => false,
+            Self::De => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tiling {
     pub enabled: bool,
+    pub layout: ShortcutLayout,
     pub inner_gap: u16,
     pub outer_gap: u16,
     pub corners: TileCorners,
@@ -731,6 +778,7 @@ impl Default for Tiling {
     fn default() -> Self {
         Self {
             enabled: true,
+            layout: ShortcutLayout::Auto,
             inner_gap: 10,
             outer_gap: 10,
             corners: TileCorners::Default,
@@ -2451,5 +2499,23 @@ mod tests {
         assert_eq!(toml::from_str::<Settings>("start_button = \"smooth\"").unwrap(), smooth);
         assert_eq!(toml::from_str::<Settings>("start_button = \"winbar\"").unwrap(), smooth);
         assert_eq!(toml::to_string(&smooth).unwrap(), "start_button = \"winbar\"\n");
+    }
+    #[test]
+    fn shortcut_layout_and_german_preset() {
+        assert!(!ShortcutLayout::Auto.is_german(false));
+        assert!(ShortcutLayout::Auto.is_german(true));
+        assert!(!ShortcutLayout::Us.is_german(true));
+        assert!(ShortcutLayout::De.is_german(false));
+
+        let de = TilingKeys::de();
+        assert_eq!(de.shortcuts, "-");
+        assert_eq!(de.retile, "Y");
+        assert_eq!(de.scratchpad, "O");
+        let vks = de.vks();
+        assert_eq!(vks[8], 0x59);
+        assert_eq!(vks[9], 0xBD);
+        assert_eq!(vks[14], 0x4F);
+        assert_eq!(TilingKeys::for_layout(true), de);
+        assert_eq!(TilingKeys::for_layout(false), TilingKeys::us());
     }
 }

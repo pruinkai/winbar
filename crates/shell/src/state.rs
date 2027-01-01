@@ -828,6 +828,7 @@ pub struct State {
     pub autostart: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
+    pub german_keyboard: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
 }
@@ -1013,8 +1014,13 @@ impl State {
             claude_ready: false,
             autostart: false,
             installed: false,
+            german_keyboard: false,
             settings_at: (0.0, 0.0),
         }
+    }
+    /// Whether German (QWERTZ) shortcut labels/defaults should be used.
+    pub fn german_shortcuts(&self) -> bool {
+        self.cfg.tiling.layout.is_german(self.german_keyboard)
     }
     /// Whether things move, or are where they belong at once.
     pub fn moves(&self) -> bool {

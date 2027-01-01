@@ -228,7 +228,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "winbar-compose"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "winbar-motion",
  "winbar-shapes",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "winbar-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "miniz_oxide",
  "serde",
@@ -250,11 +250,11 @@ dependencies = [
 
 [[package]]
 name = "winbar-motion"
-version = "0.7.3"
+version = "0.7.4"
 
 [[package]]
 name = "winbar-platform"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "winbar-core",
  "windows",
@@ -265,14 +265,14 @@ dependencies = [
 
 [[package]]
 name = "winbar-shapes"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "winbar-shell"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "serde_json",
  "winbar-compose",

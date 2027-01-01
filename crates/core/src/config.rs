@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 macro_rules! choice {
-    ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
+    ($(#[$m:meta])* $n:ident { $($(#[$v:meta])* $name:ident),+ }) => {
         $(#[$m])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(rename_all = "kebab-case")]
-        pub enum $n { #[default] $($v),+ }
-        impl $n { pub const ALL: &'static [$n] = &[$($n::$v),+]; }
+        pub enum $n { #[default] $($(#[$v])* $name),+ }
+        impl $n { pub const ALL: &'static [$n] = &[$($n::$name),+]; }
     };
 }
 
@@ -171,8 +171,15 @@ choice!(
     StartAt { Pill, Middle, Button }
 );
 choice!(
-    /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
-    StartButton { Smooth, Squares, Picture, Hidden }
+    /// What the Start button looks like. `Picture`: the one chosen for it under `icons`. `smooth` was the word for the
+    /// first before the rename, and still counts.
+    StartButton {
+        #[serde(alias = "smooth")]
+        Winbar,
+        Squares,
+        Picture,
+        Hidden
+    }
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
@@ -337,7 +344,7 @@ pub struct Config {
     pub webapps: Vec<WebApp>,
 }
 
-/// A chromeless web app shortcut created through Smooth's Web App Creator.
+/// A chromeless web app shortcut created through Winbar's Web App Creator.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebApp {
@@ -420,11 +427,10 @@ pub enum TileBind {
     Terminal,
     Browser,
     FileManager,
-    Goals,
 }
 
 impl TileBind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 19] = [
         Self::Left,
         Self::Down,
         Self::Up,
@@ -444,7 +450,6 @@ impl TileBind {
         Self::Terminal,
         Self::Browser,
         Self::FileManager,
-        Self::Goals,
     ];
 }
 
@@ -470,7 +475,6 @@ pub struct TilingKeys {
     pub terminal: String,
     pub browser: String,
     pub file_manager: String,
-    pub goals: String,
 }
 
 impl Default for TilingKeys {
@@ -495,7 +499,6 @@ impl Default for TilingKeys {
             terminal: "Enter".into(),
             browser: "B".into(),
             file_manager: "F".into(),
-            goals: "G".into(),
         }
     }
 }
@@ -522,7 +525,6 @@ impl TilingKeys {
             TileBind::Terminal => &self.terminal,
             TileBind::Browser => &self.browser,
             TileBind::FileManager => &self.file_manager,
-            TileBind::Goals => &self.goals,
         }
     }
 
@@ -547,14 +549,13 @@ impl TilingKeys {
             TileBind::Terminal => &mut self.terminal,
             TileBind::Browser => &mut self.browser,
             TileBind::FileManager => &mut self.file_manager,
-            TileBind::Goals => &mut self.goals,
         };
         *slot = key;
     }
 
     /// Virtual key codes in hook order:
-    /// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager, goals]`.
-    pub fn vks(&self) -> [u16; 20] {
+    /// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager]`.
+    pub fn vks(&self) -> [u16; 19] {
         [
             key_name_to_vk(&self.left).unwrap_or(0x25),
             key_name_to_vk(&self.right).unwrap_or(0x27),
@@ -575,7 +576,6 @@ impl TilingKeys {
             key_name_to_vk(&self.terminal).unwrap_or(0x0D),
             key_name_to_vk(&self.browser).unwrap_or(0x42),
             key_name_to_vk(&self.file_manager).unwrap_or(0x46),
-            key_name_to_vk(&self.goals).unwrap_or(0x47),
         ]
     }
 }
@@ -693,7 +693,7 @@ pub struct Tiling {
     pub outer_gap: u16,
     pub corners: TileCorners,
     pub active_border: bool,
-    /// `""` = Smooth accent, `"off"` = hidden, `"default"` = Windows default, or `#rrggbb`.
+    /// `""` = Winbar accent, `"off"` = hidden, `"default"` = Windows default, or `#rrggbb`.
     pub active_border_colour: String,
     /// `"default"` = Windows default, `"off"` = hidden, `"subtle"` = dimmed accent, or `#rrggbb`.
     pub inactive_border_colour: String,
@@ -833,13 +833,56 @@ fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
     })
 }
 
+/// A user-defined global keyboard shortcut that launches a specific app.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppShortcut {
+    pub app: String,
+    pub name: String,
+    /// Modifier bitmask: `1 = Win`, `2 = Ctrl`, `4 = Alt`, `8 = Shift`.
+    pub mods: u8,
+    pub key: String,
+}
+
+impl AppShortcut {
+    pub const MOD_WIN: u8 = 1;
+    pub const MOD_CTRL: u8 = 2;
+    pub const MOD_ALT: u8 = 4;
+    pub const MOD_SHIFT: u8 = 8;
+
+    pub fn vk(&self) -> Option<u16> {
+        key_name_to_vk(&self.key)
+    }
+
+    pub fn display_keys(&self) -> String {
+        if self.mods & (Self::MOD_WIN | Self::MOD_CTRL | Self::MOD_ALT) == 0 || self.key.is_empty() {
+            return String::new();
+        }
+        let mut parts = Vec::with_capacity(5);
+        if self.mods & Self::MOD_WIN != 0 {
+            parts.push("Win");
+        }
+        if self.mods & Self::MOD_CTRL != 0 {
+            parts.push("Ctrl");
+        }
+        if self.mods & Self::MOD_ALT != 0 {
+            parts.push("Alt");
+        }
+        if self.mods & Self::MOD_SHIFT != 0 {
+            parts.push("Shift");
+        }
+        parts.push(self.key.as_str());
+        parts.join(" + ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
-    /// Of everything Smooth shows, in per cent.
+    /// Of everything Winbar shows, in per cent.
     #[serde(deserialize_with = "percent")]
     pub size: f32,
     pub replace_taskbar: bool,
@@ -859,6 +902,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Custom global keyboard shortcuts that launch specific apps on the active monitor.
+    pub app_shortcuts: Vec<AppShortcut>,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -1535,6 +1580,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            app_shortcuts: Vec::new(),
         }
     }
 }
@@ -1609,7 +1655,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
-            start_button: StartButton::Smooth,
+            start_button: StartButton::Winbar,
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
@@ -2053,7 +2099,7 @@ mod tests {
     }
     #[test]
     fn a_file_of_another_program_holds_no_settings() {
-        for t in ["", "[package]\nname = \"smooth\"", "bar = 3", "[bar"] {
+        for t in ["", "[package]\nname = \"winbar\"", "bar = 3", "[bar"] {
             assert_eq!(Config::given(t), None, "{t:?}");
         }
         assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
@@ -2312,7 +2358,7 @@ mod tests {
     }
     #[test]
     fn a_broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
+        let p = std::env::temp_dir().join(format!("winbar-{}.toml", std::process::id()));
         std::fs::write(&p, "[look\ntint = 0.5").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         let copy = p.with_extension("broken.toml");
@@ -2377,5 +2423,33 @@ mod tests {
         assert_eq!(c.tiling.inactive_opacity, Tiling::WINDOW_OPACITY_MAX);
         assert_eq!(c.tiling.active_blur, WindowBlur::Mica);
         assert_eq!(c.tiling.inactive_blur, WindowBlur::Acrylic);
+    }
+    #[test]
+    fn app_shortcut_round_trips_and_formats() {
+        let s = AppShortcut {
+            app: "Spotify.exe".into(),
+            name: "Spotify".into(),
+            mods: AppShortcut::MOD_WIN | AppShortcut::MOD_SHIFT,
+            key: "D".into(),
+        };
+        assert_eq!(s.vk(), Some(0x44));
+        assert_eq!(s.display_keys(), "Win + Shift + D");
+        let empty = AppShortcut { app: "X".into(), name: "X".into(), mods: 0, key: String::new() };
+        assert_eq!(empty.display_keys(), "");
+        let mut c = Config::default();
+        c.general.app_shortcuts.push(s.clone());
+        let parsed = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(parsed.general.app_shortcuts, vec![s]);
+    }
+    #[test]
+    fn the_start_button_from_before_the_rename_is_understood() {
+        #[derive(Debug, Deserialize, PartialEq, Serialize)]
+        struct Settings {
+            start_button: StartButton,
+        }
+        let smooth = Settings { start_button: StartButton::Winbar };
+        assert_eq!(toml::from_str::<Settings>("start_button = \"smooth\"").unwrap(), smooth);
+        assert_eq!(toml::from_str::<Settings>("start_button = \"winbar\"").unwrap(), smooth);
+        assert_eq!(toml::to_string(&smooth).unwrap(), "start_button = \"winbar\"\n");
     }
 }

@@ -1,5 +1,5 @@
 [package]
-name = "smooth-shell"
+name = "winbar-shell"
 description = "A shell for Windows 11: a floating bar of glass islands and a pill that turns into whatever you need"
 version.workspace = true
 edition.workspace = true
@@ -8,14 +8,14 @@ authors.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "smooth"
+name = "winbar"
 path = "src/main.rs"
 
 [dependencies]
-smooth-core.workspace = true
-smooth-motion.workspace = true
-smooth-compose.workspace = true
-smooth-platform.workspace = true
+winbar-core.workspace = true
+winbar-motion.workspace = true
+winbar-compose.workspace = true
+winbar-platform.workspace = true
 serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true

@@ -1,13 +1,13 @@
 //! Omarchy-style Web App Creator: turns any URL into a standalone chromeless `--app=` Start menu shortcut,
 //! with automatic favicon extraction from HTML `<link rel="icon">`, `data:` URIs, raster/SVG files, and local/HTTPS origins.
 use crate::jobs::{self, Link, Msg};
-use smooth_core::config::WebApp;
-use smooth_platform::image::{self, Pixels};
-use smooth_platform::{apps, util, web};
+use winbar_core::config::WebApp;
+use winbar_platform::image::{self, Pixels};
+use winbar_platform::{apps, util, web};
 use std::path::{Path, PathBuf};
 
 pub fn links_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs\Smooth Web Apps")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs\Winbar Web Apps")
 }
 
 pub fn icons_dir() -> PathBuf {
@@ -30,6 +30,26 @@ fn sanitize_filename(name: &str) -> String {
 
 pub fn link_path(name: &str) -> PathBuf {
     links_dir().join(format!("{}.lnk", sanitize_filename(name)))
+}
+
+/// Smooth's web apps are Winbar's from now on: their shortcuts in Start go where Winbar looks, and their icons to
+/// where the data went. Once, while the old folder is there and the new one is not.
+pub fn bring_along() {
+    let new = links_dir();
+    let old = new.with_file_name(format!("{} Web Apps", winbar_core::FORMER));
+    if !old.is_dir() || new.exists() || std::fs::rename(&old, &new).is_err() {
+        return;
+    }
+    let now = util::data_dir();
+    let was = now.with_file_name(winbar_core::FORMER);
+    // Only once the data is there too; else the icons would be looked for where they are not.
+    if !now.join("webapps").is_dir() {
+        return;
+    }
+    let links = std::fs::read_dir(&new).map(|l| l.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "lnk")).collect::<Vec<_>>()).unwrap_or_default();
+    for link in links {
+        let _ = apps::move_icon(&link, &was, &now);
+    }
 }
 
 /// Extract `scheme://host[:port]` preserving exact scheme and port.

@@ -2,10 +2,10 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
-use smooth_core::config::Profile;
-use smooth_core::layout::{follow_room, land, Sides};
-use smooth_core::tasks::Aside;
-use smooth_core::{rect, Rect};
+use winbar_core::config::Profile;
+use winbar_core::layout::{follow_room, land, Sides};
+use winbar_core::tasks::Aside;
+use winbar_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -153,7 +153,7 @@ pub fn profile(h: isize, app: &str) -> Option<Profile> {
         let get = |k: &PROPERTYKEY| s.GetValue(k).map(|v| v.to_string()).unwrap_or_default();
         let (name, command) = (get(&PKEY_AppUserModel_RelaunchDisplayNameResource), get(&PKEY_AppUserModel_RelaunchCommand));
         let icon = get(&PKEY_AppUserModel_RelaunchIconResource);
-        let icon = Some(smooth_core::tasks::icon_file(&icon)).filter(|f| f.ends_with(".ico") && std::path::Path::new(f).is_file());
+        let icon = Some(winbar_core::tasks::icon_file(&icon)).filter(|f| f.ends_with(".ico") && std::path::Path::new(f).is_file());
         // A name can also be a reference to a text in some file.
         let whole = !command.is_empty() && !name.is_empty() && !name.starts_with('@');
         whole.then(|| Profile { app: app.into(), name, icon: icon.unwrap_or_default().into(), command })
@@ -618,15 +618,15 @@ pub fn set_border_color(h: isize, color: BorderColor) {
 }
 
 /// Set the Windows 11 DWM corner preference of a window.
-pub fn set_corners(h: isize, corners: smooth_core::config::TileCorners) {
+pub fn set_corners(h: isize, corners: winbar_core::config::TileCorners) {
     if h == 0 {
         return;
     }
     let pref = match corners {
-        smooth_core::config::TileCorners::Default => DWMWCP_DEFAULT,
-        smooth_core::config::TileCorners::Square => DWMWCP_DONOTROUND,
-        smooth_core::config::TileCorners::Small => DWMWCP_ROUNDSMALL,
-        smooth_core::config::TileCorners::Round => DWMWCP_ROUND,
+        winbar_core::config::TileCorners::Default => DWMWCP_DEFAULT,
+        winbar_core::config::TileCorners::Square => DWMWCP_DONOTROUND,
+        winbar_core::config::TileCorners::Small => DWMWCP_ROUNDSMALL,
+        winbar_core::config::TileCorners::Round => DWMWCP_ROUND,
     };
     let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const DWM_WINDOW_CORNER_PREFERENCE as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32) };
 }
@@ -643,14 +643,14 @@ fn added_layered() -> &'static Mutex<HashSet<isize>> {
 }
 
 /// Set or reset the opacity (40.0..=100.0%) of a top-level window using `WS_EX_LAYERED` + `LWA_ALPHA`.
-/// Tracks windows to which Smooth added `WS_EX_LAYERED` so they are cleanly restored at 100%.
+/// Tracks windows to which Winbar added `WS_EX_LAYERED` so they are cleanly restored at 100%.
 pub fn set_opacity_f32(h: isize, percent: f32) {
     if h == 0 {
         return;
     }
     let clamped = percent.clamp(
-        smooth_core::config::Tiling::WINDOW_OPACITY_MIN as f32,
-        smooth_core::config::Tiling::WINDOW_OPACITY_MAX as f32,
+        winbar_core::config::Tiling::WINDOW_OPACITY_MIN as f32,
+        winbar_core::config::Tiling::WINDOW_OPACITY_MAX as f32,
     );
     let alpha: u8 = if clamped >= 99.8 {
         255
@@ -716,7 +716,7 @@ pub fn set_opacity(h: isize, percent: u8) {
     set_opacity_f32(h, percent as f32);
 }
 
-/// Restore a window's opacity to 100% and remove `WS_EX_LAYERED` if Smooth added it.
+/// Restore a window's opacity to 100% and remove `WS_EX_LAYERED` if Winbar added it.
 pub fn reset_opacity(h: isize) {
     set_opacity(h, 100);
 }
@@ -909,7 +909,7 @@ fn hidden_file() -> std::path::PathBuf {
     crate::util::data_dir().join("workspaces_hidden.txt")
 }
 /// Persist currently hidden workspace windows so `--guard` / `--restore` / next startup can
-/// always bring them back if Smooth exits abnormally.
+/// always bring them back if Winbar exits abnormally.
 pub fn save_hidden_file(hidden: &[(isize, bool)]) {
     let path = hidden_file();
     if hidden.is_empty() {

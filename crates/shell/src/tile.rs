@@ -1,10 +1,10 @@
 //! Shell-side controller for Hyprland-style Dwindle (BSP) tiling.
-use smooth_core::color::Color;
-use smooth_core::config::{Animations, Config, TileCorners, Tiling, WindowBlur};
-use smooth_core::tile::{Dir, Tree};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Animated, Motion, Spring};
-use smooth_platform::{desks, keys, util, wins};
+use winbar_core::color::Color;
+use winbar_core::config::{Animations, Config, TileCorners, Tiling, WindowBlur};
+use winbar_core::tile::{Dir, Tree};
+use winbar_core::{rect, Rect};
+use winbar_motion::{Animated, Motion, Spring};
+use winbar_platform::{desks, keys, util, wins};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -78,7 +78,7 @@ fn resolve_border(spec: &str, accent: Color, active: bool) -> wins::BorderColor 
         "off" => wins::BorderColor::None,
         "default" => wins::BorderColor::Default,
         "subtle" => {
-            let (r, g, b) = color_rgb(accent.mix(smooth_core::color::rgb(0x1e1e2e), 0.65));
+            let (r, g, b) = color_rgb(accent.mix(winbar_core::color::rgb(0x1e1e2e), 0.65));
             wins::BorderColor::Rgb(r, g, b)
         }
         hex => match Color::parse(hex) {
@@ -225,6 +225,63 @@ impl OpacityAnim {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BorderAnim {
+    from: (u8, u8, u8),
+    to: (u8, u8, u8),
+    start: Instant,
+    duration: Duration,
+}
+
+impl BorderAnim {
+    fn sample(&self, now: Instant) -> (wins::BorderColor, bool) {
+        if self.duration.is_zero() {
+            let (r, g, b) = self.to;
+            return (wins::BorderColor::Rgb(r, g, b), true);
+        }
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32()).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            let (r, g, b) = self.to;
+            return (wins::BorderColor::Rgb(r, g, b), true);
+        }
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let lerp = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * ease).round().clamp(0.0, 255.0) as u8 };
+        (wins::BorderColor::Rgb(lerp(self.from.0, self.to.0), lerp(self.from.1, self.to.1), lerp(self.from.2, self.to.2)), false)
+    }
+}
+
+const FOCUS_GRACE: Duration = Duration::from_millis(120);
+
+fn resolve_active_hwnd(
+    current: &HashSet<isize>,
+    foreground: isize,
+    fg_root: isize,
+    active_border_hwnd: Option<isize>,
+    pending_focus: Option<(isize, Instant)>,
+    now: Instant,
+) -> (isize, Option<(isize, Instant)>) {
+    let mut next_pending = pending_focus;
+    if let Some((target, at)) = pending_focus {
+        if now.saturating_duration_since(at) >= FOCUS_GRACE || !current.contains(&target) {
+            next_pending = None;
+        } else if foreground == target || fg_root == target {
+            return (target, None);
+        } else {
+            return (target, next_pending);
+        }
+    }
+    if foreground == 0 {
+        return (active_border_hwnd.filter(|h| current.contains(h)).unwrap_or(0), next_pending);
+    }
+    if current.contains(&foreground) {
+        return (foreground, next_pending);
+    }
+    if fg_root != 0 && current.contains(&fg_root) {
+        return (fg_root, next_pending);
+    }
+    (0, next_pending)
+}
+
 enum MouseDrag {
     Resize { desktop: String, monitor: isize, hwnd: isize, right_side: bool, bottom_side: bool, last_x: i32, last_y: i32 },
     Move { desktop: String, monitor: isize, hwnd: isize },
@@ -244,6 +301,18 @@ pub struct Tiler {
     drag: Option<MouseDrag>,
     /// Windows whose DWM border colour or corner preference we customised.
     styled: HashSet<isize>,
+    /// Last DWM border colour actually sent per HWND.
+    applied_borders: HashMap<isize, wins::BorderColor>,
+    /// Last DWM corner preference actually sent per HWND.
+    applied_corners: HashMap<isize, TileCorners>,
+    /// Active VBlank-synced RGB border cross-fades keyed by window handle.
+    border_anims: HashMap<isize, BorderAnim>,
+    /// Last tiled window that held the active border (preserved across transient zero foreground).
+    active_border_hwnd: Option<isize>,
+    /// Target HWND Winbar just asked Windows to focus, with timestamp to suppress stale bounce-backs.
+    pending_focus: Option<(isize, Instant)>,
+    /// Delayed single re-assert for apps (e.g. Electron/Chromium) that reset their DWM border after WM_ACTIVATE.
+    border_reassert: Option<(isize, Instant)>,
     /// Visible non-minimized, non-away, non-fullscreen open windows from the latest sync.
     visible_wins: HashSet<isize>,
     /// Windows whose opacity or DWM backdrop blur we customised.
@@ -282,7 +351,7 @@ impl Tiler {
     }
 
     pub fn animating(&self) -> bool {
-        !self.anims.is_empty() || !self.opacity_anims.is_empty()
+        !self.anims.is_empty() || !self.opacity_anims.is_empty() || !self.border_anims.is_empty()
     }
 
     pub fn animating_rects(&self) -> bool {
@@ -303,7 +372,7 @@ impl Tiler {
     }
 
     pub fn step(&mut self, now: Instant) -> bool {
-        if self.anims.is_empty() && self.opacity_anims.is_empty() {
+        if self.anims.is_empty() && self.opacity_anims.is_empty() && self.border_anims.is_empty() {
             return false;
         }
         let mut moves: Vec<(isize, Rect, wins::FrameMargins)> = Vec::with_capacity(self.anims.len());
@@ -328,6 +397,19 @@ impl Tiler {
         }
         for h in done {
             self.anims.remove(&h);
+        }
+        if !self.border_anims.is_empty() {
+            let mut border_updates: Vec<(isize, wins::BorderColor, bool)> = Vec::with_capacity(self.border_anims.len());
+            for (&h, anim) in &self.border_anims {
+                let (color, finished) = anim.sample(now);
+                border_updates.push((h, color, finished));
+            }
+            for (h, color, finished) in border_updates {
+                self.set_border_cached(h, color);
+                if finished {
+                    self.border_anims.remove(&h);
+                }
+            }
         }
         if !self.opacity_anims.is_empty() {
             let mut op_done: Vec<isize> = Vec::new();
@@ -499,7 +581,7 @@ impl Tiler {
         }
         self.queue_layout(&targets, motion, redirected);
         self.publish_tiled(desktop_id);
-        self.apply_styles(cfg, accent, desktop_id, foreground);
+        self.apply_styles(cfg, accent, desktop_id, foreground, false);
     }
 
     fn note_tiled_focus(&mut self, desktop_id: &str, h: isize) {
@@ -511,6 +593,72 @@ impl Tiler {
         }
     }
 
+    fn set_border_cached(&mut self, h: isize, color: wins::BorderColor) {
+        if self.applied_borders.get(&h) != Some(&color) {
+            wins::set_border_color(h, color);
+            self.applied_borders.insert(h, color);
+        }
+    }
+
+    fn set_border_force(&mut self, h: isize, color: wins::BorderColor) {
+        wins::set_border_color(h, color);
+        self.applied_borders.insert(h, color);
+    }
+
+    fn set_corners_cached(&mut self, h: isize, corners: TileCorners) {
+        if self.applied_corners.get(&h) != Some(&corners) {
+            wins::set_corners(h, corners);
+            self.applied_corners.insert(h, corners);
+        }
+    }
+
+    fn resolve_active_tiled(&mut self, current: &HashSet<isize>, foreground: isize, now: Instant) -> isize {
+        let fg_root = if foreground != 0 && !current.contains(&foreground) { wins::root_owner(foreground) } else { 0 };
+        let (active, next_pending) = resolve_active_hwnd(current, foreground, fg_root, self.active_border_hwnd, self.pending_focus, now);
+        self.pending_focus = next_pending;
+        active
+    }
+
+    fn transition_border(&mut self, h: isize, target: wins::BorderColor, duration: Duration, now: Instant, force: bool) {
+        if duration.is_zero() {
+            self.border_anims.remove(&h);
+            if force {
+                self.set_border_force(h, target);
+            } else {
+                self.set_border_cached(h, target);
+            }
+            return;
+        }
+        let cur = self.applied_borders.get(&h).copied();
+        if cur == Some(target) {
+            self.border_anims.remove(&h);
+            if force {
+                self.set_border_force(h, target);
+            }
+            return;
+        }
+        if let (Some(wins::BorderColor::Rgb(fr, fg, fb)), wins::BorderColor::Rgb(tr, tg, tb)) = (cur, target) {
+            if self.border_anims.get(&h).is_some_and(|a| a.to == (tr, tg, tb)) {
+                return;
+            }
+            self.border_anims.insert(h, BorderAnim { from: (fr, fg, fb), to: (tr, tg, tb), start: now, duration });
+        } else {
+            self.border_anims.remove(&h);
+            if force {
+                self.set_border_force(h, target);
+            } else {
+                self.set_border_cached(h, target);
+            }
+        }
+    }
+
+    pub fn prepare_focus(&mut self, cfg: &Config, accent: Color, desktop_id: &str, target: isize) {
+        self.pending_focus = None;
+        self.note_tiled_focus(desktop_id, target);
+        self.apply_styles(cfg, accent, desktop_id, target, false);
+        self.pending_focus = (target != 0).then(|| (target, Instant::now()));
+    }
+
     pub fn on_foreground(&mut self, cfg: &Config, accent: Color, desktop_id: &str, foreground: isize) {
         self.note_tiled_focus(desktop_id, foreground);
         if foreground != 0 && self.find_window(desktop_id, foreground).is_none() {
@@ -519,36 +667,70 @@ impl Tiler {
                 self.note_tiled_focus(desktop_id, root);
             }
         }
-        self.apply_styles(cfg, accent, desktop_id, foreground);
+        self.apply_styles(cfg, accent, desktop_id, foreground, true);
+        if let Some(h) = self.active_border_hwnd {
+            self.border_reassert = Some((h, Instant::now() + Duration::from_millis(80)));
+        } else {
+            self.border_reassert = None;
+        }
     }
 
-    fn apply_styles(&mut self, cfg: &Config, accent: Color, desktop_id: &str, foreground: isize) {
+    pub fn check_border_reassert(&mut self, cfg: &Config, accent: Color, desktop_id: &str, foreground: isize) {
+        let Some((h, at)) = self.border_reassert else { return };
+        if Instant::now() < at {
+            return;
+        }
+        self.border_reassert = None;
+        if self.active_border_hwnd == Some(h) {
+            self.apply_styles(cfg, accent, desktop_id, foreground, true);
+        }
+    }
+
+    fn apply_styles(&mut self, cfg: &Config, accent: Color, desktop_id: &str, foreground: isize, force_active: bool) {
         if !cfg.tiling.enabled {
             self.reset_tiling_styles();
             self.apply_appearance(cfg, foreground);
             return;
         }
         self.note_tiled_focus(desktop_id, foreground);
+        let now = Instant::now();
         let current: HashSet<isize> = self.trees.iter().filter(|((d, _), _)| d == desktop_id).flat_map(|(_, t)| t.windows()).collect();
+        let active_fg = self.resolve_active_tiled(&current, foreground, now);
+        self.active_border_hwnd = (active_fg != 0 && current.contains(&active_fg)).then_some(active_fg);
         for h in self.styled.difference(&current) {
+            self.border_anims.remove(h);
+            self.applied_borders.remove(h);
+            self.applied_corners.remove(h);
             wins::set_border_color(*h, wins::BorderColor::Default);
             wins::set_corners(*h, TileCorners::Default);
         }
-        for &h in &current {
-            wins::set_corners(h, cfg.tiling.corners);
-            let border = if cfg.tiling.active_border {
-                if h == foreground {
+        let duration = if cfg.look.animations == Animations::Off { Duration::ZERO } else { Duration::from_millis(140) };
+        let corners = cfg.tiling.corners;
+        let border_for = |is_active: bool| {
+            if cfg.tiling.active_border {
+                if is_active {
                     resolve_border(&cfg.tiling.active_border_colour, accent, true)
                 } else {
                     resolve_border(&cfg.tiling.inactive_border_colour, accent, false)
                 }
             } else {
                 wins::BorderColor::Default
-            };
-            wins::set_border_color(h, border);
+            }
+        };
+        if active_fg != 0 && current.contains(&active_fg) {
+            self.set_corners_cached(active_fg, corners);
+            self.transition_border(active_fg, border_for(true), duration, now, force_active);
+        }
+        for &h in &current {
+            if h == active_fg {
+                continue;
+            }
+            self.set_corners_cached(h, corners);
+            self.transition_border(h, border_for(false), duration, now, false);
         }
         self.styled = current;
-        self.apply_appearance(cfg, foreground);
+        let appearance_fg = if active_fg != 0 { active_fg } else { foreground };
+        self.apply_appearance(cfg, appearance_fg);
     }
 
     fn apply_appearance(&mut self, cfg: &Config, foreground: isize) {
@@ -624,6 +806,12 @@ impl Tiler {
     }
 
     fn reset_tiling_styles(&mut self) {
+        self.border_anims.clear();
+        self.active_border_hwnd = None;
+        self.pending_focus = None;
+        self.border_reassert = None;
+        self.applied_borders.clear();
+        self.applied_corners.clear();
         for h in self.styled.drain() {
             wins::set_border_color(h, wins::BorderColor::Default);
             wins::set_corners(h, TileCorners::Default);
@@ -685,7 +873,7 @@ impl Tiler {
         let redirected: &[isize] = if from_mon != dest_mon && wins::move_to_monitor(hwnd, dest_mon, true) { &[hwnd] } else { &[] };
         self.queue_layout(&targets, motion, redirected);
         self.publish_tiled(desktop_id);
-        self.apply_styles(cfg, accent, desktop_id, hwnd);
+        self.apply_styles(cfg, accent, desktop_id, hwnd, false);
         new_rect
     }
 
@@ -748,6 +936,12 @@ impl Tiler {
                     self.floating.insert(foreground);
                     self.anims.remove(&foreground);
                     self.styled.remove(&foreground);
+                    self.border_anims.remove(&foreground);
+                    self.applied_borders.remove(&foreground);
+                    self.applied_corners.remove(&foreground);
+                    if self.active_border_hwnd == Some(foreground) {
+                        self.active_border_hwnd = None;
+                    }
                     wins::set_border_color(foreground, wins::BorderColor::Default);
                     wins::set_corners(foreground, TileCorners::Default);
                     "Floating"
@@ -789,8 +983,9 @@ impl Tiler {
                     .and_then(|work| self.trees.get(&(desktop_id.to_string(), mon))?.neighbor(foreground, dir, work, inner, outer))
                     .or_else(|| self.cross_monitor_neighbor(desktop_id, mon, dir));
                 if let Some(h) = target {
+                    keys::reset_hover();
+                    self.prepare_focus(cfg, accent, desktop_id, h);
                     wins::activate(h);
-                    self.apply_styles(cfg, accent, desktop_id, h);
                     let pos = if cfg.tiling.warp_cursor {
                         wins::visible_rect(h).map(|r| {
                             wins::warp_cursor_to(r);
@@ -906,7 +1101,7 @@ impl Tiler {
             keys::MouseTile::BeginResize(x, y) => {
                 if let Some((mon, hwnd, r)) = self.hit_any(desktop_id, x as f32, y as f32, inner, outer) {
                     wins::activate(hwnd);
-                    self.apply_styles(cfg, accent, desktop_id, hwnd);
+                    self.apply_styles(cfg, accent, desktop_id, hwnd, true);
                     self.drag = Some(MouseDrag::Resize {
                         desktop: desktop_id.into(),
                         monitor: mon,
@@ -921,7 +1116,7 @@ impl Tiler {
             keys::MouseTile::BeginMove(x, y) => {
                 if let Some((mon, hwnd, _)) = self.hit_any(desktop_id, x as f32, y as f32, inner, outer) {
                     wins::activate(hwnd);
-                    self.apply_styles(cfg, accent, desktop_id, hwnd);
+                    self.apply_styles(cfg, accent, desktop_id, hwnd, true);
                     self.drag = Some(MouseDrag::Move { desktop: desktop_id.into(), monitor: mon, hwnd });
                 }
             }
@@ -1261,7 +1456,7 @@ pub struct Scratchpad {
     opened_at: Option<Instant>,
     backdrop: Option<crate::backdrop::Backdrop>,
     backdrop_fade: Option<Animated>,
-    backdrop_blur: smooth_core::config::ScratchpadBlur,
+    backdrop_blur: winbar_core::config::ScratchpadBlur,
     backdrop_opacity: u8,
 }
 
@@ -1277,7 +1472,7 @@ impl Default for Scratchpad {
             opened_at: None,
             backdrop: None,
             backdrop_fade: None,
-            backdrop_blur: smooth_core::config::ScratchpadBlur::Acrylic,
+            backdrop_blur: winbar_core::config::ScratchpadBlur::Acrylic,
             backdrop_opacity: 30,
         }
     }
@@ -1706,7 +1901,7 @@ mod tests {
         // Within open grace window, never auto-closes.
         assert!(!pad.should_auto_close(999, 999, false, now + Duration::from_millis(50)));
         let later = now + Scratchpad::OPEN_GRACE + Duration::from_millis(10);
-        // Smooth's own windows and scratchpad member windows keep it open.
+        // Winbar's own windows and scratchpad member windows keep it open.
         assert!(!pad.should_auto_close(999, 999, true, later));
         assert!(!pad.should_auto_close(101, 101, false, later));
         assert!(!pad.should_auto_close(555, 202, false, later));
@@ -1872,5 +2067,36 @@ mod tests {
         assert!(d_end);
         assert_eq!(op_end, 80.0);
         assert_eq!(b_end, 1.0);
+    }
+
+    #[test]
+    fn border_anim_eases_out_and_settles_exact() {
+        let t0 = Instant::now();
+        let anim = BorderAnim { from: (0, 0, 0), to: (100, 200, 240), start: t0, duration: Duration::from_millis(140) };
+        assert_eq!(anim.sample(t0), (wins::BorderColor::Rgb(0, 0, 0), false));
+        // Ease-out cubic at t=0.5 is 0.875.
+        assert_eq!(anim.sample(t0 + Duration::from_millis(70)), (wins::BorderColor::Rgb(88, 175, 210), false));
+        assert_eq!(anim.sample(t0 + Duration::from_millis(140)), (wins::BorderColor::Rgb(100, 200, 240), true));
+        assert_eq!(anim.sample(t0 + Duration::from_millis(300)), (wins::BorderColor::Rgb(100, 200, 240), true));
+    }
+
+    #[test]
+    fn resolve_active_hwnd_prevents_transient_and_stale_flashes() {
+        let t0 = Instant::now();
+        let current: HashSet<isize> = [10, 20].into_iter().collect();
+
+        // Owned popup keeps its parent tiled window active.
+        assert_eq!(resolve_active_hwnd(&current, 999, 10, Some(20), None, t0), (10, None));
+        // Unrelated window genuinely deactivates tiled borders.
+        assert_eq!(resolve_active_hwnd(&current, 999, 999, Some(20), None, t0), (0, None));
+        // Transient zero foreground preserves the last active tiled window.
+        assert_eq!(resolve_active_hwnd(&current, 0, 0, Some(20), None, t0), (20, None));
+        // Pending focus suppresses stale foreground for old window during grace window.
+        let pending = Some((20, t0));
+        assert_eq!(resolve_active_hwnd(&current, 10, 0, Some(10), pending, t0 + Duration::from_millis(40)), (20, pending));
+        // Once target arrives, pending focus clears immediately.
+        assert_eq!(resolve_active_hwnd(&current, 20, 0, Some(10), pending, t0 + Duration::from_millis(50)), (20, None));
+        // After grace expires, pending focus clears and follows real foreground.
+        assert_eq!(resolve_active_hwnd(&current, 10, 0, Some(20), pending, t0 + FOCUS_GRACE), (10, None));
     }
 }

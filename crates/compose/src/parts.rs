@@ -3,9 +3,9 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
-use smooth_motion::Spring;
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use winbar_motion::Spring;
+use winbar_shapes::color::Color;
+use winbar_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

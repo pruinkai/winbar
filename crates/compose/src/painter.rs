@@ -2,8 +2,8 @@
 //! All coordinates are device-independent pixels.
 use crate::gfx::Gfx;
 use crate::reading::{reads_rtl, shown};
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use winbar_shapes::color::Color;
+use winbar_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

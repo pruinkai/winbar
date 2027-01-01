@@ -2,9 +2,9 @@
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
 use crate::glass::{fade, fade_late, go, go_at, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
-use smooth_motion::Spring;
-use smooth_shapes::color::Color;
-use smooth_shapes::Rect;
+use winbar_motion::Spring;
+use winbar_shapes::color::Color;
+use winbar_shapes::Rect;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

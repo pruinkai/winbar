@@ -1,9 +1,9 @@
 //! Web App Creator panel: create and manage chromeless `--app=` shortcuts that appear in Win Search.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::WebApp;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
+use winbar_core::config::WebApp;
+use winbar_core::i18n::tr;
+use winbar_core::rect;
 
 const PAD: f32 = 20.0;
 const ROW_H: f32 = 54.0;

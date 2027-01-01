@@ -10,15 +10,15 @@ use crate::take::{self, Load};
 use crate::ui::Ui;
 use crate::views::{clips, topic};
 use crate::win;
-use smooth_compose::Bitmap;
-use smooth_core::config::Island;
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
-use smooth_core::secrets::looks_secret;
-use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
-use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, vault, wins};
+use winbar_compose::Bitmap;
+use winbar_core::config::Island;
+use winbar_core::edit::TextBox;
+use winbar_core::i18n::tr;
+use winbar_core::rect;
+use winbar_core::secrets::looks_secret;
+use winbar_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use winbar_platform::image::Pixels;
+use winbar_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -64,11 +64,11 @@ const LARGE: usize = 12;
 /// What would stay forever: pictures whose list was lost, and files that were only half written.
 pub fn sweep(stash: &Stash) {
     // Nothing at all on the list can also mean that it could not be read this time.
-    let names = (!stash.items.is_empty()).then(|| smooth_core::stash::names(&stash.items));
+    let names = (!stash.items.is_empty()).then(|| winbar_core::stash::names(&stash.items));
     util::thread("sweep", move || {
-        smooth_core::store::tidy(&util::data_dir());
+        winbar_core::store::tidy(&util::data_dir());
         let Some(names) = names else { return };
-        for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
+        for p in winbar_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
             for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
                 if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
                     let _ = std::fs::remove_file(f);
@@ -127,7 +127,7 @@ impl App {
         }
     }
     /// A download is complete: offer it, to be opened or dragged away.
-    pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+    pub fn downloaded(&mut self, d: winbar_platform::downloads::Download) {
         if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
             return;
         }
@@ -501,7 +501,7 @@ impl App {
                 None => {
                     let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
                     let c = ui.c;
-                    ui.plate(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+                    ui.plate(a, 13.0, if c.dark { winbar_core::color::rgb(0x26262b) } else { winbar_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
                     clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
                     r.cut_left(9.0);

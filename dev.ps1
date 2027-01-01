@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$built = Join-Path $root 'target\fast\smooth.exe'
-$running = Join-Path $root 'target\fast\smooth-dev.exe'
+$built = Join-Path $root 'target\fast\winbar.exe'
+$running = Join-Path $root 'target\fast\winbar-dev.exe'
 $watchDir = Join-Path $root 'crates'
 
 function Write-Status {
@@ -21,12 +21,12 @@ function Write-Status {
 }
 
 function Invoke-BuildAndSwap {
-    $locked = @(Get-Process -Name 'smooth' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $built })
+    $locked = @(Get-Process -Name 'winbar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $built })
     if ($locked.Count -gt 0) {
-        Write-Status 'Stopping running target\fast\smooth.exe so cargo can rebuild...' Yellow
+        Write-Status 'Stopping running target\fast\winbar.exe so cargo can rebuild...' Yellow
         Start-Process -FilePath $built -ArgumentList '--quit' -Wait -NoNewWindow
         for ($i = 0; $i -lt 30; $i++) {
-            $still = @(Get-Process -Name 'smooth' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $built })
+            $still = @(Get-Process -Name 'winbar' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $built })
             if ($still.Count -eq 0) { break }
             Start-Sleep -Milliseconds 100
         }
@@ -50,10 +50,10 @@ function Invoke-BuildAndSwap {
         return $false
     }
 
-    Write-Status 'Stopping running Smooth...' Yellow
+    Write-Status 'Stopping running Winbar...' Yellow
     Start-Process -FilePath $built -ArgumentList '--quit' -Wait -NoNewWindow
     for ($i = 0; $i -lt 30; $i++) {
-        $stillDev = @(Get-Process -Name 'smooth-dev' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $running })
+        $stillDev = @(Get-Process -Name 'winbar-dev' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $running })
         if ($stillDev.Count -eq 0) { break }
         Start-Sleep -Milliseconds 100
     }
@@ -76,11 +76,11 @@ function Invoke-BuildAndSwap {
 
     if ($Try) {
         Start-Process -FilePath $running -ArgumentList '--try'
-        Write-Status 'Reloaded smooth-dev.exe --try' Green
+        Write-Status 'Reloaded winbar-dev.exe --try' Green
     }
     else {
         Start-Process -FilePath $running
-        Write-Status 'Reloaded smooth-dev.exe' Green
+        Write-Status 'Reloaded winbar-dev.exe' Green
     }
     return $true
 }
@@ -90,7 +90,7 @@ if ($Once) {
     exit $(if ($ok) { 0 } else { 1 })
 }
 
-$sourceIdPrefix = 'SmoothDevWatch'
+$sourceIdPrefix = 'WinbarDevWatch'
 $watcher = New-Object System.IO.FileSystemWatcher
 $watcher.Path = $watchDir
 $watcher.IncludeSubdirectories = $true
@@ -155,5 +155,5 @@ finally {
     Get-Event | Where-Object { $_.SourceIdentifier -like "$sourceIdPrefix.*" } | Remove-Event -ErrorAction SilentlyContinue
     $watcher.EnableRaisingEvents = $false
     $watcher.Dispose()
-    Write-Status 'Stopped watching (running smooth-dev.exe was left alive).' Yellow
+    Write-Status 'Stopped watching (running winbar-dev.exe was left alive).' Yellow
 }

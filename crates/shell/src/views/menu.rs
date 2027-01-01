@@ -2,16 +2,16 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
-use smooth_core::i18n::tr;
-use smooth_core::jumps;
-use smooth_core::removal::{self, Remove};
-use smooth_core::start::Tile;
-use smooth_core::stash::StashKind;
-use smooth_core::{rect, Rect};
-use smooth_platform::stats::{may_end, Process};
-use smooth_platform::util;
+use winbar_compose::painter::Shared;
+use winbar_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use winbar_core::i18n::tr;
+use winbar_core::jumps;
+use winbar_core::removal::{self, Remove};
+use winbar_core::start::Tile;
+use winbar_core::stash::StashKind;
+use winbar_core::{rect, Rect};
+use winbar_platform::stats::{may_end, Process};
+use winbar_platform::util;
 
 struct Item {
     glyph: char,
@@ -94,7 +94,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if open {
                 v.push(None);
                 // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                if !id.eq_ignore_ascii_case(winbar_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
                 // Last, where Windows has it.
@@ -136,7 +136,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Letters => vec![],
         Menu::StartFolder(id) => {
-            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(winbar_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -170,7 +170,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Winbar"), Act::Open(What::Update)), None];
             }
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
@@ -181,7 +181,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(if st.cfg.tiling.enabled { g::CHECK } else { g::APPS }, tr("Window tiling"), Act::Set(std::rc::Rc::new(|c| c.tiling.enabled ^= true))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+                i(g::SPEED, tr("Task Manager"), Act::Url(winbar_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -195,8 +195,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.language = chosen.clone()));
                 i(if now == code { g::CHECK } else { NONE }, label, act)
             };
-            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
-            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            let mut v = vec![line(winbar_core::i18n::AUTO, tr("Auto"))];
+            v.extend(winbar_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
         Menu::Calendar => {
@@ -226,6 +226,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
             let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
             [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
+        }
+        Menu::PickShortcutApp => {
+            let q = st.draft(Field::ShortcutAppSearch).trim().to_lowercase();
+            let mut apps: Vec<_> = st
+                .apps
+                .iter()
+                .filter(|a| !a.id.is_empty() && !a.name.is_empty())
+                .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q))
+                .collect();
+            apps.sort_by_key(|a| {
+                let low = a.name.to_lowercase();
+                let prefix = !q.is_empty() && !low.starts_with(&q);
+                (prefix, low)
+            });
+            if apps.is_empty() {
+                let msg = if q.is_empty() { tr("No apps found yet") } else { tr("No matching apps") };
+                vec![says(NOTE, msg.into())]
+            } else {
+                apps.into_iter().map(|a| i(NONE, &a.name, Act::AddAppShortcut(a.id.clone(), a.name.clone()))).collect()
+            }
         }
         Menu::Engine => {
             let now = st.cfg.search.engine;
@@ -257,7 +277,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Date => {
             let line = |d: DateShows| {
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.status.date = d));
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut winbar_core::config::Config| c.status.date = d));
                 i(if st.cfg.status.date == d { g::CHECK } else { NONE }, &super::settings::date_name(st, d), act)
             };
             DateShows::ALL.iter().map(|d| line(*d)).collect()
@@ -398,7 +418,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::PickShortcutApp)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {
@@ -429,6 +449,19 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
+    if *m == Menu::PickShortcutApp {
+        let w = st
+            .apps
+            .iter()
+            .filter(|a| !a.id.is_empty() && !a.name.is_empty())
+            .map(|a| sh.measure(&a.name, 13.0, 400, None).0)
+            .fold(226.0, f32::max)
+            .min(320.0);
+        let search_h = 38.0;
+        let max_h = (ctx.h - 90.0).max(160.0);
+        let h = (SEEN + search_h + 14.0).min(max_h);
+        return ((w.ceil() + 54.0).max(280.0), h);
+    }
     let v = items(st, ctx, m);
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
@@ -447,6 +480,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         return letters(ui);
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
+    if *m == Menu::PickShortcutApp {
+        ui.field(a.cut_top(32.0), Field::ShortcutAppSearch, tr("Search apps…"), Some(g::SEARCH), 13.0);
+        a.cut_top(6.0);
+    }
     let mut items = items(ui.st, ui.ctx, m);
     if scrolls(m) {
         ui.out.body = Some((a, height(&items, ROW)));
@@ -507,5 +544,27 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn app_shortcut_picker_filters_and_ranks_prefix_first() {
+        let mut st = crate::ui::tests::state();
+        let app = |id: &str, name: &str| winbar_platform::apps::App {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        st.apps = vec![
+            app("com.example.notepad", "Notepad"),
+            app("com.example.onenote", "OneNote"),
+            app("com.example.code", "Visual Studio Code"),
+            app("com.example.notes", "Notes"),
+        ];
+        st.drafts.insert(Field::ShortcutAppSearch, winbar_core::edit::TextBox { text: "note".into(), caret: 4, anchor: 4, preedit: None });
+        let labels: Vec<_> = items(&st, crate::ui::tests::screen(1080.0), &Menu::PickShortcutApp)
+            .into_iter()
+            .flatten()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(labels, vec!["Notepad", "Notes", "OneNote"]);
     }
 }

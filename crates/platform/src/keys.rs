@@ -68,8 +68,10 @@ pub enum Key {
     LaunchBrowser,
     /// Win+Shift+F: launch file manager.
     LaunchFiles,
-    /// Win+G: open monetary goals tracker.
-    Goals,
+    /// User-defined global app shortcut (index into `cfg.general.app_shortcuts`).
+    LaunchApp(usize),
+    /// Captured shortcut while recording a custom app shortcut in Settings.
+    Recorded { mods: u8, vk: u16 },
     /// Win + mouse drag for tiling resize/swap.
     Mouse(MouseTile),
     /// Hovering over a tiled window with focus-follows-mouse enabled.
@@ -119,8 +121,20 @@ pub static LOCKS: AtomicBool = AtomicBool::new(false);
 pub static TILING: AtomicBool = AtomicBool::new(false);
 /// Whether Win+/ opens the searchable shortcuts overlay.
 pub static SHORTCUTS: AtomicBool = AtomicBool::new(false);
+/// Whether the user is currently recording a custom app shortcut in Settings.
+pub static RECORDING: AtomicBool = AtomicBool::new(false);
+static HAS_APP_SHORTCUTS: AtomicBool = AtomicBool::new(false);
+static APP_SHORTCUTS: Mutex<Vec<(u8, u16)>> = Mutex::new(Vec::new());
 
-static BINDINGS: [AtomicU16; 20] = [
+pub fn set_app_shortcuts(list: Vec<(u8, u16)>) {
+    let any = list.iter().any(|&(m, k)| (m & 0b0111) != 0 && k != 0);
+    HAS_APP_SHORTCUTS.store(any, Relaxed);
+    if let Ok(mut g) = APP_SHORTCUTS.lock() {
+        *g = list;
+    }
+}
+
+static BINDINGS: [AtomicU16; 19] = [
     AtomicU16::new(VK_LEFT.0),
     AtomicU16::new(VK_RIGHT.0),
     AtomicU16::new(VK_UP.0),
@@ -140,12 +154,11 @@ static BINDINGS: [AtomicU16; 20] = [
     AtomicU16::new(VK_RETURN.0),
     AtomicU16::new(VK_B.0),
     AtomicU16::new(VK_F.0),
-    AtomicU16::new(VK_G.0),
 ];
 
 /// Update the virtual key codes for tiling and shortcut search:
-/// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager, goals]`.
-pub fn set_tiling_keys(vks: [u16; 20]) {
+/// `[left, right, up, down, close, float, monocle, toggle_split, retile, shortcuts, toggle_tiling, color_picker, screenshot, screen_record, scratchpad, pin, terminal, browser, file_manager]`.
+pub fn set_tiling_keys(vks: [u16; 19]) {
     for (slot, vk) in BINDINGS.iter().zip(vks) {
         slot.store(vk, Relaxed);
     }
@@ -155,6 +168,21 @@ static TILED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 pub static LOCK_BORDERS: AtomicBool = AtomicBool::new(true);
 pub static BORDER_GRAB: AtomicU16 = AtomicU16::new(5);
 pub static FOLLOW_MOUSE: AtomicBool = AtomicBool::new(true);
+static HOVER_RESET: AtomicBool = AtomicBool::new(false);
+
+/// Force the next focus-follows-mouse hover check to re-fire even if the cursor is over the same window.
+pub fn reset_hover() {
+    HOVER_RESET.store(true, Relaxed);
+}
+
+unsafe fn cursor_pt(fallback: POINT) -> POINT {
+    let mut pt = POINT::default();
+    if GetCursorPos(&mut pt).is_ok() {
+        pt
+    } else {
+        fallback
+    }
+}
 static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
 static WARP_POS: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
@@ -336,7 +364,7 @@ struct On {
     switching: bool,
     tiling: bool,
     shortcuts: bool,
-    binds: [u16; 20],
+    binds: [u16; 19],
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
@@ -400,7 +428,12 @@ impl Machine {
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
+    #[cfg(test)]
     fn step(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool) -> Verdict {
+        self.step_with_apps(vk, down, on, now, injected, &[], false)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn step_with_apps(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool, app_shortcuts: &[(u8, u16)], recording: bool) -> Verdict {
         let i = vk as usize & 255;
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) {
             // Whoever keeps Win back for a moment sends it again while the finger is still on it. Without a finger on it,
@@ -413,7 +446,7 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
-        let mut out = self.decide(vk, down, was, injected, on, now);
+        let mut out = self.decide(vk, down, was, injected, on, now, app_shortcuts, recording);
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -423,7 +456,8 @@ impl Machine {
         }
         out
     }
-    fn decide(&mut self, vk: u16, down: bool, was: bool, injected: bool, on: &On, now: u32) -> Verdict {
+    #[allow(clippy::too_many_arguments)]
+    fn decide(&mut self, vk: u16, down: bool, was: bool, injected: bool, on: &On, now: u32, app_shortcuts: &[(u8, u16)], recording: bool) -> Verdict {
         let v = VIRTUAL_KEY(vk);
         let mut out = Verdict::default();
         match v {
@@ -517,6 +551,34 @@ impl Machine {
         if (on.win || on.win_only) && !on.their_start && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
+        let ctrl_held = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        let mods = (self.win as u8) | ((ctrl_held as u8) << 1) | ((self.alt as u8) << 2) | ((self.shift as u8) << 3);
+        if recording && !on.locked {
+            if v == VK_ESCAPE && mods == 0 {
+                return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Recorded { mods: 0, vk: VK_ESCAPE.0 }) };
+            }
+            if (mods & 0b0111) != 0 {
+                if self.win {
+                    self.kept = true;
+                }
+                if self.alt {
+                    self.alt_kept = true;
+                }
+                return Verdict { swallow: true, mask: down && !was && self.win, key: (down && !was).then_some(Key::Recorded { mods, vk }) };
+            }
+            return Verdict { swallow: true, mask: false, key: None };
+        }
+        if !app_shortcuts.is_empty() && !on.switching && !on.locked && (mods & 0b0111) != 0 {
+            if let Some(idx) = app_shortcuts.iter().position(|&(m, k)| k != 0 && m == mods && k == vk) {
+                if self.win {
+                    self.kept = true;
+                }
+                if self.alt {
+                    self.alt_kept = true;
+                }
+                return Verdict { swallow: true, mask: down && !was && self.win, key: (down && !was).then_some(Key::LaunchApp(idx)) };
+            }
+        }
         if on.switching && self.alt {
             self.alt_kept = true;
             // AltGr is Ctrl and Alt together, and types.
@@ -552,10 +614,6 @@ impl Machine {
                 if on.shortcuts && !self.shift && !ctrl && vk == on.binds[16] {
                     self.kept = true;
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::LaunchTerminal) };
-                }
-                if on.shortcuts && !self.shift && !ctrl && vk == on.binds[19] {
-                    self.kept = true;
-                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Goals) };
                 }
                 if on.shortcuts && !self.shift && ctrl && vk == on.binds[14] {
                     let is_resize_dir = on.tiling && (vk == on.binds[0] || vk == on.binds[1] || vk == on.binds[2] || vk == on.binds[3] || matches!(v, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN));
@@ -696,8 +754,8 @@ thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
     /// `(mode, last_drag_ms)` where `0 = idle`, `1 = resize (RMB)`, `2 = move (LMB)`, `3 = blocked border resize (LMB)`.
     static MOUSE: RefCell<(u8, u64)> = const { RefCell::new((0, 0)) };
-    /// `(last_hovered_hwnd, last_check_ms)` for throttled focus-follows-mouse.
-    static HOVER: RefCell<(isize, u64)> = const { RefCell::new((0, 0)) };
+    /// `(last_hovered_hwnd, last_check_ms, last_post_ms)` for throttled focus-follows-mouse.
+    static HOVER: RefCell<(isize, u64, u64)> = const { RefCell::new((0, 0, 0)) };
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -884,7 +942,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
-                let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
+                let recording = RECORDING.load(Relaxed);
+                let apps = if HAS_APP_SHORTCUTS.load(Relaxed) {
+                    APP_SHORTCUTS.lock().map(|g| g.clone()).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let v = STATE.with_borrow_mut(|(m, _)| m.step_with_apps(vk, down, &on, k.time, injected, &apps, recording));
                 if v.key == Some(Key::Native(VK_S.0, true)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
@@ -961,24 +1025,47 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
                         if check {
                             let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                             if !held(VK_LBUTTON) && !held(VK_RBUTTON) && !held(VK_MBUTTON) {
-                                let root = GetAncestor(WindowFromPoint(ms.pt), GA_ROOT).0 as isize;
-                                let changed = HOVER.with_borrow_mut(|h| {
-                                    if root != h.0 {
-                                        h.0 = root;
+                                let pt = cursor_pt(ms.pt);
+                                let under = WindowFromPoint(pt);
+                                let root = GetAncestor(under, GA_ROOT).0 as isize;
+                                let owner = if root != 0 { GetAncestor(under, GA_ROOTOWNER).0 as isize } else { 0 };
+                                let target = TILED
+                                    .try_lock()
+                                    .ok()
+                                    .and_then(|g| {
+                                        let set = g.as_ref()?;
+                                        if root != 0 && set.contains(&root) {
+                                            Some(root)
+                                        } else if owner != 0 && set.contains(&owner) {
+                                            Some(owner)
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(0);
+                                let fg_hwnd = GetForegroundWindow();
+                                let fg = fg_hwnd.0 as isize;
+                                let fg_owner = if fg != 0 { GetAncestor(fg_hwnd, GA_ROOTOWNER).0 as isize } else { 0 };
+                                let needs_focus = target != 0 && fg != target && fg_owner != target;
+                                let reset = HOVER_RESET.swap(false, Relaxed);
+                                let should_post = HOVER.with_borrow_mut(|h| {
+                                    if target == 0 {
+                                        h.0 = 0;
+                                        false
+                                    } else if reset || target != h.0 || (needs_focus && now.saturating_sub(h.2) >= 250) {
+                                        h.0 = target;
+                                        h.2 = now;
                                         true
                                     } else {
                                         false
                                     }
                                 });
-                                if changed && root != 0 {
-                                    let is_tiled = TILED.try_lock().ok().and_then(|g| g.as_ref().map(|set| set.contains(&root))).unwrap_or(false);
-                                    if is_tiled {
-                                        STATE.with_borrow(|(_, post)| {
-                                            if let Some(p) = post {
-                                                p(Key::HoverTile(root));
-                                            }
-                                        });
-                                    }
+                                if should_post {
+                                    STATE.with_borrow(|(_, post)| {
+                                        if let Some(p) = post {
+                                            p(Key::HoverTile(target));
+                                        }
+                                    });
                                 }
                             }
                         }
@@ -1021,7 +1108,8 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
                         return LRESULT(1);
                     }
                     if msg == WM_LBUTTONDOWN && !win && LOCK_BORDERS.load(Relaxed) {
-                        let root = GetAncestor(WindowFromPoint(ms.pt), GA_ROOT);
+                        let pt = cursor_pt(ms.pt);
+                        let root = GetAncestor(WindowFromPoint(pt), GA_ROOT);
                         let is_tiled = !root.0.is_null() && TILED.try_lock().ok().and_then(|g| g.as_ref().map(|set| set.contains(&(root.0 as isize)))).unwrap_or(false);
                         if is_tiled {
                             let mut win_rect = RECT::default();
@@ -1029,7 +1117,7 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
                                 let mut vis = win_rect;
                                 let _ = DwmGetWindowAttribute(root, DWMWA_EXTENDED_FRAME_BOUNDS, &mut vis as *mut _ as _, size_of::<RECT>() as u32);
                                 let edge = BORDER_GRAB.load(Relaxed).clamp(2, 14) as i32;
-                                if on_resize_border(ms.pt.x, ms.pt.y, (vis.left, vis.top, vis.right, vis.bottom), edge) {
+                                if on_resize_border(pt.x, pt.y, (vis.left, vis.top, vis.right, vis.bottom), edge) {
                                     MOUSE.with_borrow_mut(|m| m.0 = 3);
                                     return LRESULT(1);
                                 }
@@ -1103,7 +1191,7 @@ mod tests {
         tiling: false,
         shortcuts: false,
         binds: [
-            VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0, VK_Q.0, VK_F.0, VK_M.0, VK_J.0, VK_R.0, VK_OEM_2.0, VK_T.0, VK_C.0, VK_S.0, VK_R.0, VK_S.0, VK_P.0, VK_RETURN.0, VK_B.0, VK_F.0, VK_G.0,
+            VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0, VK_Q.0, VK_F.0, VK_M.0, VK_J.0, VK_R.0, VK_OEM_2.0, VK_T.0, VK_C.0, VK_S.0, VK_R.0, VK_S.0, VK_P.0, VK_RETURN.0, VK_B.0, VK_F.0,
         ],
         above_tab: false,
         deaf: false,
@@ -1618,10 +1706,10 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Order {
         NoRemap,
-        SmoothFirst,
+        WinbarFirst,
         ToolFirst,
     }
-    const BOTH: [Order; 2] = [Order::SmoothFirst, Order::ToolFirst];
+    const BOTH: [Order; 2] = [Order::WinbarFirst, Order::ToolFirst];
     /// Types the keys; what the shell was told, and how often the Start menu of Windows would open.
     fn type_keys(order: Order, keys: &[(u16, bool)]) -> (Vec<Key>, usize) {
         let [left, same] = SWAPPED.map(|table| type_on(&table, order, keys));
@@ -1647,7 +1735,7 @@ mod tests {
                 }
                 v
             };
-            if matches!(order, Order::SmoothFirst) && sent != typed {
+            if matches!(order, Order::WinbarFirst) && sent != typed {
                 assert!(!see(&mut m, typed, false, &system, &mut on).swallow);
             }
             let v = see(&mut m, sent, sent != typed, &system, &mut on);
@@ -1748,7 +1836,7 @@ mod tests {
     #[test]
     fn real_win_and_alt_together_open_nothing() {
         // Also when both are remapped: what one key types, the tool sends for the other.
-        for order in [Order::NoRemap, Order::SmoothFirst, Order::ToolFirst] {
+        for order in [Order::NoRemap, Order::WinbarFirst, Order::ToolFirst] {
             for keys in [[ALT, LWIN], [LWIN, ALT]] {
                 let [a, b] = keys;
                 assert_eq!(type_keys(order, &chord(&keys)), (vec![], 0), "{order:?} {keys:?}");
@@ -1873,10 +1961,6 @@ mod tests {
         let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_RETURN.0, true), (VK_RETURN.0, false), (LWIN, false)]);
         assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::LaunchTerminal));
         assert_eq!(v[3].key, None);
-        // Win+G opens monetary goals.
-        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_G.0, true), (VK_G.0, false), (LWIN, false)]);
-        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Goals));
-        assert_eq!(v[3].key, None);
         // Win+S toggles scratchpad, Win+Ctrl+S moves focused window to/from scratchpad.
         let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_S.0, true), (VK_S.0, false), (LWIN, false)]);
         assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Scratchpad));
@@ -1916,5 +2000,31 @@ mod tests {
         assert!(moved_past_warp(505, 400, warp));
         assert!(moved_past_warp(500, 405, warp));
         assert!(moved_past_warp(495, 395, warp));
+    }
+
+    #[test]
+    fn custom_app_shortcuts_match_and_record() {
+        let apps = [(1 | 8, VK_D.0), (2 | 4, VK_N.0)]; // Win+Shift+D, Ctrl+Alt+N
+        let mut m = Machine::default();
+        let on = On { win: true, tiling: true, shortcuts: true, ..ALL };
+        let run_apps = |m: &mut Machine, seq: &[(u16, bool)], apps: &[(u8, u16)], rec: bool| -> Vec<Verdict> {
+            seq.iter().map(|&(vk, d)| m.step_with_apps(vk, d, &on, 1000, false, apps, rec)).collect()
+        };
+
+        // Win+Shift+D triggers LaunchApp(0) and masks Win so Start doesn't open.
+        let v = run_apps(&mut m, &[(LWIN, true), (VK_LSHIFT.0, true), (VK_D.0, true), (VK_D.0, false), (VK_LSHIFT.0, false), (LWIN, false)], &apps, false);
+        assert!(v[2].swallow && v[2].mask && v[2].key == Some(Key::LaunchApp(0)));
+        assert_eq!(v[5].key, None);
+
+        // Ctrl+Alt+N triggers LaunchApp(1).
+        let v = run_apps(&mut m, &[(VK_LCONTROL.0, true), (ALT, true), (VK_N.0, true), (VK_N.0, false), (ALT, false), (VK_LCONTROL.0, false)], &apps, false);
+        assert!(v[2].swallow && v[2].key == Some(Key::LaunchApp(1)));
+
+        // Recording mode captures Win+D and Esc cleanly.
+        let v = run_apps(&mut m, &[(LWIN, true), (VK_D.0, true), (VK_D.0, false), (LWIN, false)], &[], true);
+        assert!(v[1].swallow && v[1].mask && v[1].key == Some(Key::Recorded { mods: 1, vk: VK_D.0 }));
+        assert_eq!(v[3].key, None);
+        let v = run_apps(&mut m, &[(VK_ESCAPE.0, true), (VK_ESCAPE.0, false)], &[], true);
+        assert!(v[0].swallow && v[0].key == Some(Key::Recorded { mods: 0, vk: VK_ESCAPE.0 }));
     }
 }

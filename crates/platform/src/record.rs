@@ -75,7 +75,7 @@ fn output_path() -> Result<PathBuf, String> {
                 if s.is_empty() {
                     crate::util::data_dir().join("Recordings")
                 } else {
-                    PathBuf::from(s).join("Smooth")
+                    PathBuf::from(s).join("Winbar")
                 }
             }
             Err(_) => crate::util::data_dir().join("Recordings"),

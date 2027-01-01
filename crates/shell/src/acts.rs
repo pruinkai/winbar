@@ -6,18 +6,18 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
-use smooth_core::agents::Maker;
-use smooth_core::config::{Island, Several, Tool, Tools};
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::layout::Seat;
-use smooth_core::removal::Remove;
-use smooth_core::start::{StartPins, Tile};
-use smooth_core::stash::StashKind;
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::toast::Click;
-use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use winbar_core::agents::Maker;
+use winbar_core::config::{Island, Several, Tool, Tools};
+use winbar_core::edit::TextBox;
+use winbar_core::i18n::tr;
+use winbar_core::layout::Seat;
+use winbar_core::removal::Remove;
+use winbar_core::start::{StartPins, Tile};
+use winbar_core::stash::StashKind;
+use winbar_core::store::{OwnEvent, Todo};
+use winbar_core::toast::Click;
+use winbar_core::{feeds, quickadd, rect, Rect};
+use winbar_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -60,6 +60,9 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Rebind(_)
+            | Act::AddAppShortcut(..)
+            | Act::RecordAppShortcut(_)
+            | Act::RemoveAppShortcut(_)
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -145,7 +148,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(winbar_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -173,7 +176,7 @@ impl App {
             Act::Playing(id) => {
                 let own: Vec<(isize, &str)> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| (w.hwnd, w.title.as_str())).collect();
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
-                self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
+                self.bring(&id, winbar_core::tasks::playing(song, &own, self.st.active));
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -421,14 +424,14 @@ impl App {
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
                 if let Some(app) = shows {
-                    self.act(Act::Url(smooth_platform::opencode::link(&app.name, &id)), at);
+                    self.act(Act::Url(winbar_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
                     let (window, title) = (self.st.window(a).map(|w| w.hwnd), a.title.clone());
                     match window {
                         Some(h) => self.act(Act::Window(h), at),
                         None => self.say(tr("Its window was not found"), &title),
                     }
-                } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                } else if let Some(link) = winbar_platform::agents::root().and_then(|r| winbar_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -714,9 +717,39 @@ impl App {
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Rebind(b) => {
+                self.set_recording_app_shortcut(None);
                 self.st.rebinding = if self.st.rebinding == Some(b) { None } else { Some(b) };
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
+            }
+            Act::AddAppShortcut(app, name) => {
+                let idx = self.st.cfg.general.app_shortcuts.len();
+                self.set(move |c| {
+                    c.general.app_shortcuts.push(winbar_core::config::AppShortcut {
+                        app,
+                        name,
+                        mods: 0,
+                        key: String::new(),
+                    });
+                });
+                self.close_menu();
+                self.st.rebinding = None;
+                self.set_field(None);
+                self.set_recording_app_shortcut(Some(idx));
+            }
+            Act::RecordAppShortcut(idx) => {
+                self.st.rebinding = None;
+                self.set_field(None);
+                let next = if self.st.recording_app_shortcut == Some(idx) { None } else { Some(idx) };
+                self.set_recording_app_shortcut(next);
+            }
+            Act::RemoveAppShortcut(idx) => {
+                self.set_recording_app_shortcut(None);
+                self.set(move |c| {
+                    if idx < c.general.app_shortcuts.len() {
+                        c.general.app_shortcuts.remove(idx);
+                    }
+                });
             }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -821,139 +854,6 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
-            Act::GoalToggleNew => {
-                self.st.goal_new ^= true;
-                if self.st.goal_new {
-                    self.set_field(Some(Field::GoalTitle));
-                }
-                self.dirty |= topic::VIEW;
-            }
-            Act::GoalPresetTime(val) => {
-                self.st.drafts.insert(Field::GoalTimeframe, TextBox { text: val.into(), caret: val.len(), anchor: val.len(), preedit: None });
-                self.dirty |= topic::EDIT | topic::VIEW;
-            }
-            Act::GoalCreate => {
-                let title = self.st.draft(Field::GoalTitle).trim().to_string();
-                let target_raw = self.st.draft(Field::GoalTarget).trim().to_string();
-                let tf_raw = self.st.draft(Field::GoalTimeframe).trim().to_string();
-                if title.is_empty() {
-                    self.say(tr("Monetary goals"), "Enter a goal name");
-                } else if let Some((cents, cur)) = smooth_core::goals::parse_money(&target_raw) {
-                    if cents <= 0 {
-                        self.say(tr("Monetary goals"), "Target must be greater than zero");
-                    } else {
-                        let today = self.st.today();
-                        let tf = if tf_raw.is_empty() { "30d" } else { tf_raw.as_str() };
-                        if let Some(deadline) = smooth_core::goals::parse_timeframe(tf, today) {
-                            if let Some(sym) = cur {
-                                self.st.goals.currency = sym.into();
-                            }
-                            self.st.goals.add_goal(title, cents, today, deadline);
-                            self.st.drafts.insert(Field::GoalTitle, TextBox::default());
-                            self.st.drafts.insert(Field::GoalTarget, TextBox::default());
-                            self.st.drafts.insert(Field::GoalTimeframe, TextBox::default());
-                            self.st.goal_new = false;
-                            self.set_field(None);
-                            self.goals_changed();
-                        } else {
-                            self.say(tr("Monetary goals"), "Use a timeframe like 30d, 3m, year, or YYYY-MM-DD");
-                        }
-                    }
-                } else {
-                    self.say(tr("Monetary goals"), "Enter a valid target amount (e.g. 10000 or 10k)");
-                }
-            }
-            Act::GoalDelete(gid) => {
-                if self.st.goals.delete_goal(gid) {
-                    if self.st.goal_sub_for == Some(gid) {
-                        self.st.goal_sub_for = None;
-                    }
-                    if self.st.goal_log_for.is_some_and(|(id, _)| id == gid) {
-                        self.st.goal_log_for = None;
-                    }
-                    self.goals_changed();
-                }
-            }
-            Act::GoalCycleCurrency => {
-                self.st.goals.cycle_currency();
-                self.goals_changed();
-            }
-            Act::GoalStartSub(gid) => {
-                if self.st.goal_sub_for == Some(gid) {
-                    self.st.goal_sub_for = None;
-                    self.set_field(None);
-                } else {
-                    self.st.goal_sub_for = Some(gid);
-                    self.st.goal_log_for = None;
-                    self.st.drafts.insert(Field::SubGoalTitle, TextBox::default());
-                    self.st.drafts.insert(Field::SubGoalTarget, TextBox::default());
-                    self.set_field(Some(Field::SubGoalTitle));
-                }
-                self.dirty |= topic::VIEW | topic::EDIT;
-            }
-            Act::GoalCreateSub(gid) => {
-                let title = self.st.draft(Field::SubGoalTitle).trim().to_string();
-                let target_raw = self.st.draft(Field::SubGoalTarget).trim().to_string();
-                if title.is_empty() {
-                    self.say(tr("Monetary goals"), "Enter a sub-goal name");
-                } else if let Some((cents, _)) = smooth_core::goals::parse_money(&target_raw) {
-                    if self.st.goals.add_subgoal(gid, title, cents.max(0)).is_some() {
-                        self.st.drafts.insert(Field::SubGoalTitle, TextBox::default());
-                        self.st.drafts.insert(Field::SubGoalTarget, TextBox::default());
-                        self.st.goal_sub_for = None;
-                        self.set_field(None);
-                        self.goals_changed();
-                    }
-                } else {
-                    self.say(tr("Monetary goals"), "Enter a valid sub-goal amount");
-                }
-            }
-            Act::GoalDeleteSub(gid, sid) => {
-                if self.st.goals.delete_subgoal(gid, sid) {
-                    if self.st.goal_log_for == Some((gid, Some(sid))) {
-                        self.st.goal_log_for = None;
-                    }
-                    self.goals_changed();
-                }
-            }
-            Act::GoalToggleSub(gid, sid) => {
-                if self.st.goals.toggle_subgoal_complete(gid, sid) {
-                    self.goals_changed();
-                }
-            }
-            Act::GoalStartLog(gid, sid) => {
-                let target = (gid, sid);
-                if self.st.goal_log_for == Some(target) {
-                    self.st.goal_log_for = None;
-                    self.set_field(None);
-                } else {
-                    self.st.goal_log_for = Some(target);
-                    self.st.goal_sub_for = None;
-                    self.st.drafts.insert(Field::GoalLog, TextBox::default());
-                    self.set_field(Some(Field::GoalLog));
-                }
-                self.dirty |= topic::VIEW | topic::EDIT;
-            }
-            Act::GoalLogDelta(gid, sid, cents) => {
-                if self.st.goals.log_amount(gid, sid, cents) {
-                    self.goals_changed();
-                }
-            }
-            Act::GoalLogSubmit => {
-                if let Some((gid, sid)) = self.st.goal_log_for {
-                    let raw = self.st.draft(Field::GoalLog).trim().to_string();
-                    if let Some((cents, _)) = smooth_core::goals::parse_money(&raw) {
-                        if self.st.goals.log_amount(gid, sid, cents) {
-                            self.st.drafts.insert(Field::GoalLog, TextBox::default());
-                            self.st.goal_log_for = None;
-                            self.set_field(None);
-                            self.goals_changed();
-                        }
-                    } else {
-                        self.say(tr("Monetary goals"), "Enter a valid amount (e.g. 250 or -50)");
-                    }
-                }
-            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -1039,7 +939,7 @@ impl App {
     }
     /// The window of it that comes first, or a new one.
     pub fn bring_any(&mut self, id: &str) {
-        self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
+        self.bring(id, winbar_core::tasks::to_show(&self.windows_behind(id), self.st.active));
     }
     /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
     /// it, it is started like any other.
@@ -1060,7 +960,7 @@ impl App {
         let all = of(&|o| o == id);
         if all.is_empty() {
             // A browser does not say which of its profiles it was.
-            return of(&|o| smooth_core::tasks::is_profile(o, id));
+            return of(&|o| winbar_core::tasks::is_profile(o, id));
         }
         all
     }
@@ -1071,6 +971,17 @@ impl App {
         self.close(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
+    }
+    pub(crate) fn launch_app_shortcut(&mut self, idx: usize) {
+        let Some(id) = self.st.cfg.general.app_shortcuts.get(idx).map(|s| s.app.clone()) else {
+            return;
+        };
+        if id.is_empty() {
+            return;
+        }
+        // Refresh focus so `windows()` opens/redirects the new window onto the active monitor.
+        self.note_focus();
+        self.launch(id, false);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
@@ -1095,7 +1006,7 @@ impl App {
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {
             let opened =
-                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
+                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &winbar_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
             if !opened {
                 link.send(crate::jobs::Msg::NotOpened(name));
             }
@@ -1207,28 +1118,6 @@ impl App {
                 }
             }
             Field::WebAppUrl => self.act(Act::CreateWebApp, self.keyboard()),
-            Field::GoalTitle => {
-                if !self.st.draft(Field::GoalTarget).trim().is_empty() {
-                    self.act(Act::GoalCreate, self.keyboard());
-                } else {
-                    self.set_field(Some(Field::GoalTarget));
-                }
-            }
-            Field::GoalTarget => {
-                if !self.st.draft(Field::GoalTimeframe).trim().is_empty() {
-                    self.act(Act::GoalCreate, self.keyboard());
-                } else {
-                    self.set_field(Some(Field::GoalTimeframe));
-                }
-            }
-            Field::GoalTimeframe => self.act(Act::GoalCreate, self.keyboard()),
-            Field::SubGoalTitle => self.set_field(Some(Field::SubGoalTarget)),
-            Field::SubGoalTarget => {
-                if let Some(gid) = self.st.goal_sub_for {
-                    self.act(Act::GoalCreateSub(gid), self.keyboard());
-                }
-            }
-            Field::GoalLog => self.act(Act::GoalLogSubmit, self.keyboard()),
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1277,7 +1166,7 @@ impl App {
             }
             Field::Calendar => {
                 let from = text.trim().trim_matches('"').to_string();
-                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
+                if let Some(url) = winbar_core::feeds::calendar(&from).or_else(|| winbar_core::feeds::calendar_file(&from)) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -1308,6 +1197,7 @@ impl App {
                 }
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::ShortcutAppSearch => {}
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1335,7 +1225,7 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(winbar_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else { return };

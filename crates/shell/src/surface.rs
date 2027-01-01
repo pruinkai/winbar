@@ -3,17 +3,17 @@
 use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
-use smooth_compose::play;
-use smooth_compose::reading::reads_rtl;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Edge;
-use smooth_core::date::Date;
-use smooth_core::start::{Target, Tile, Zone};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use winbar_compose::glass::{fade, go, scale, zoom};
+use winbar_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use winbar_compose::play;
+use winbar_compose::reading::reads_rtl;
+use winbar_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use winbar_core::color::Color;
+use winbar_core::config::Edge;
+use winbar_core::date::Date;
+use winbar_core::start::{Target, Tile, Zone};
+use winbar_core::{rect, Rect};
+use winbar_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ impl Body {
         let hover = hover(cx, (a.w, total * k))?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
-        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
+        thumb.SetBrush(&c.CreateColorBrushWithColor(winbar_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
@@ -385,7 +385,7 @@ impl Body {
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
         }
-        a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
+        a.SetDuration(winbar_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
     /// Begin where the page before this one had got to.
@@ -920,7 +920,7 @@ impl Page {
         Ok(())
     }
 
-    pub fn drag_icon(&self, cx: &Cx, tile: &smooth_core::start::Tile) -> Result<DragIcon> {
+    pub fn drag_icon(&self, cx: &Cx, tile: &winbar_core::start::Tile) -> Result<DragIcon> {
         let layer = cx.gfx.layer()?;
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
         layer.visual.SetOpacity(0.85)?;

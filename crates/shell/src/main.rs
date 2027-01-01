@@ -27,12 +27,12 @@ mod views;
 mod webapps;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use winbar_platform::{taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth [option]
+const HELP: &str = "winbar [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
@@ -59,7 +59,7 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_language(util::system_look().language);
+    winbar_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {
@@ -81,7 +81,7 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} {}", winbar_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");
@@ -100,9 +100,13 @@ fn run(trial: bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
     let var = |k: &str| std::env::var(k).ok();
-    let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let screens = var("WINBAR_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
+    let how = app::Run { trial, hands_off: var("WINBAR_TEST").is_some(), screens };
     if !trial {
+        // The first start under this name takes over from Smooth: what it kept, its web apps, its place at the start of Windows.
+        util::bring_along();
+        webapps::bring_along();
+        install::bring_along();
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
@@ -112,14 +116,14 @@ fn run(trial: bool) {
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        smooth_platform::keys::restore_cursor();
-        smooth_platform::keys::set_suppress_typing_vanish(false);
-        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        winbar_platform::keys::restore_cursor();
+        winbar_platform::keys::set_suppress_typing_vanish(false);
+        let text = format!("{} {}\n{p}\n{}\n", winbar_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
         panicked()
     }));
-    smooth_platform::wins::restore_hidden_file();
+    winbar_platform::wins::restore_hidden_file();
     if let Err(e) = app::start(how) {
         taskbar::give_back(PATIENCE);
         install::failed(&e);
@@ -133,8 +137,8 @@ fn panicked() -> ! {
     if std::thread::current().name().is_some_and(|n| n != "main") {
         util::end_thread();
     }
-    smooth_core::store::finish_writing();
-    smooth_platform::wins::restore_hidden_file();
+    winbar_core::store::finish_writing();
+    winbar_platform::wins::restore_hidden_file();
     taskbar::give_back(PATIENCE);
     util::end_process(guard::PANIC)
 }

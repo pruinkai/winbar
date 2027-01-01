@@ -2,10 +2,10 @@
 use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
-use smooth_core::{rect, Rect};
+use winbar_compose::painter::Shared;
+use winbar_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use winbar_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use winbar_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
@@ -253,12 +253,12 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_compose::Gfx;
-    use smooth_core::config::DiskShows;
-    use smooth_platform::power::Battery;
-    use smooth_platform::stats::{Disk, Stats};
+    use winbar_compose::Gfx;
+    use winbar_core::config::DiskShows;
+    use winbar_platform::power::Battery;
+    use winbar_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = winbar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
@@ -273,7 +273,7 @@ mod tests {
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {
-        use smooth_core::config::AtRest;
+        use winbar_core::config::AtRest;
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         let width = |st: &State| bar::size(st, &sh, ctx, Island::Pill).0;
@@ -305,7 +305,7 @@ mod tests {
     fn from_right_to_left_the_bar_begins_on_the_right() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+        st.cfg.bar.arrange(winbar_core::config::Layout::Windows);
         let pill = Some((Island::Pill, (456.0, 700.0)));
         for edge in Edge::ALL.iter().copied() {
             st.cfg.bar.edge = edge;
@@ -355,9 +355,9 @@ mod tests {
         let original = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        let mut icon = smooth_platform::tray::Icon::default();
+        let mut icon = winbar_platform::tray::Icon::default();
         icon.pin_key = "app:chat:1".into();
-        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        icon.image = Some(winbar_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
         st.tray.push(icon);
         let shown = islands(&st, &sh, &mut ctx, None);
         assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
@@ -471,7 +471,7 @@ mod tests {
         st.cfg.bar.order = vec![Island::Pill];
         st.cfg.bar.left = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
-        st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        st.tasks = (0..12).map(|i| winbar_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
     #[test]
     fn islands_keep_to_their_ends_on_every_screen() {
@@ -581,9 +581,9 @@ mod tests {
     fn titles_stand_next_to_the_icons_while_there_is_room() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
+        (st.cfg.bar.several, st.cfg.bar.titles) = (winbar_core::config::Several::Apart, true);
         let mut wide = |n: isize, on| {
-            st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
+            st.tasks = vec![winbar_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
             st.cfg.bar.titles = on;
             let all = islands(&st, &sh, &mut ctx, None);
             (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
@@ -596,7 +596,7 @@ mod tests {
     fn knows_when_there_are_more_apps() {
         let sh = shared();
         let (ctx, mut st) = screen(1366.0, 768.0);
-        let task = |n: usize| smooth_core::tasks::Task { id: n.to_string(), windows: vec![n as isize], pinned: false };
+        let task = |n: usize| winbar_core::tasks::Task { id: n.to_string(), windows: vec![n as isize], pinned: false };
         st.tasks = (1..40).map(task).collect();
         assert!(more_apps(&st, &sh, ctx));
         // Their windows were closed while the panel with the rest was open.
@@ -729,7 +729,7 @@ mod tests {
         let sh = shared();
         for distance in [0.0, 8.0, 24.0] {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
-            st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+            st.cfg.bar.arrange(winbar_core::config::Layout::Windows);
             st.cfg.bar.distance = distance;
             for edge in Edge::ALL.iter().copied() {
                 st.cfg.bar.edge = edge;

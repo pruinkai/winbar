@@ -1,9 +1,9 @@
 //! Full-monitor blur and dim backdrop behind the Scratchpad overlay, rendered with
 //! `Windows.UI.Composition` so live host-backdrop blur and opacity work reliably on Windows 11.
-use smooth_compose::Gfx;
-use smooth_core::config::{ScratchpadBlur, TileCorners, WindowBlur};
-use smooth_core::Rect;
-use smooth_platform::Post;
+use winbar_compose::Gfx;
+use winbar_core::config::{ScratchpadBlur, TileCorners, WindowBlur};
+use winbar_core::Rect;
+use winbar_platform::Post;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -51,7 +51,7 @@ impl Backdrop {
     }
 
     fn ensure(&mut self) -> Option<&mut Inner> {
-        if self.inner.as_ref().is_some_and(|i| smooth_platform::wins::exists(i.hwnd.0 as isize)) {
+        if self.inner.as_ref().is_some_and(|i| winbar_platform::wins::exists(i.hwnd.0 as isize)) {
             return self.inner.as_mut();
         }
         self.inner = None;
@@ -74,7 +74,7 @@ impl Backdrop {
 
         let h = unsafe {
             let hinst = GetModuleHandleW(None).ok()?;
-            let cls = w!("SmoothScratchpadBackdrop");
+            let cls = w!("WinbarScratchpadBackdrop");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
                 hInstance: hinst.into(),
@@ -106,7 +106,7 @@ impl Backdrop {
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-            let _ = smooth_platform::util::see_behind(h.0 as isize);
+            let _ = winbar_platform::util::see_behind(h.0 as isize);
         }
 
         let made = (|| -> Option<Inner> {
@@ -135,7 +135,7 @@ impl Backdrop {
                 .ok()
                 .and_then(|behind| {
                     let src = CompositionEffectSourceParameter::Create(h!("behind")).ok()?;
-                    let fx = smooth_compose::effect::Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, 1.35);
+                    let fx = winbar_compose::effect::Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, 1.35);
                     let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
                     brush.SetSourceParameter(h!("behind"), &behind).ok()?;
                     brush.cast().ok()
@@ -188,7 +188,7 @@ impl Backdrop {
     /// Shows or updates the backdrop. Returns `true` only when the window was newly shown or moved
     /// to another monitor, so callers can adjust Z-order without fighting Settings while dragging sliders.
     pub fn show(&mut self, monitor: isize, blur: ScratchpadBlur, opacity: u8, progress: f32) -> bool {
-        let Some(m) = smooth_platform::util::monitors().into_iter().find(|m| m.id == monitor) else { return false };
+        let Some(m) = winbar_platform::util::monitors().into_iter().find(|m| m.id == monitor) else { return false };
         let Some(i) = self.ensure() else { return false };
         Self::apply_visual(i, blur, opacity, progress);
         let newly_shown = i.shown_monitor != Some(monitor);
@@ -210,7 +210,7 @@ impl Backdrop {
     pub fn hide(&mut self) {
         if let Some(i) = &mut self.inner {
             i.shown_monitor = None;
-            if smooth_platform::wins::exists(i.hwnd.0 as isize) {
+            if winbar_platform::wins::exists(i.hwnd.0 as isize) {
                 unsafe {
                     let _ = ShowWindow(i.hwnd, SW_HIDE);
                 }
@@ -225,7 +225,7 @@ impl Drop for Backdrop {
             let h = i.hwnd;
             // Drop the DesktopWindowTarget before destroying its HWND.
             drop(i);
-            if smooth_platform::wins::exists(h.0 as isize) {
+            if winbar_platform::wins::exists(h.0 as isize) {
                 unsafe {
                     let _ = DestroyWindow(h);
                 }
@@ -249,7 +249,7 @@ struct BlurPane {
 impl Drop for BlurPane {
     fn drop(&mut self) {
         // Composition target must be disconnected/dropped before destroying its HWND.
-        if smooth_platform::wins::exists(self.hwnd.0 as isize) {
+        if winbar_platform::wins::exists(self.hwnd.0 as isize) {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -291,7 +291,7 @@ impl WindowBlurs {
             .ok()
             .and_then(|behind| {
                 let src = CompositionEffectSourceParameter::Create(h!("behind")).ok()?;
-                let fx = smooth_compose::effect::Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, 1.35);
+                let fx = winbar_compose::effect::Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, 1.35);
                 let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
                 brush.SetSourceParameter(h!("behind"), &behind).ok()?;
                 brush.cast().ok()
@@ -301,7 +301,7 @@ impl WindowBlurs {
         let make_blur = |sigma: f32| -> Option<CompositionBrush> {
             let below = c.CreateBackdropBrush().ok()?;
             let src = CompositionEffectSourceParameter::Create(h!("below")).ok()?;
-            let fx = smooth_compose::effect::Effect::blur(src.cast::<IGraphicsEffectSource>().ok()?, sigma);
+            let fx = winbar_compose::effect::Effect::blur(src.cast::<IGraphicsEffectSource>().ok()?, sigma);
             let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
             brush.SetSourceParameter(h!("below"), &below).ok()?;
             brush.cast().ok()
@@ -313,7 +313,7 @@ impl WindowBlurs {
     fn destroy_pane(pane: BlurPane) {
         let h = pane.hwnd;
         drop(pane);
-        if smooth_platform::wins::exists(h.0 as isize) {
+        if winbar_platform::wins::exists(h.0 as isize) {
             unsafe {
                 let _ = DestroyWindow(h);
             }
@@ -331,7 +331,7 @@ impl WindowBlurs {
 
         let h = unsafe {
             let hinst = GetModuleHandleW(None).ok()?;
-            let cls = w!("SmoothWindowBlur");
+            let cls = w!("WinbarWindowBlur");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
                 hInstance: hinst.into(),
@@ -362,7 +362,7 @@ impl WindowBlurs {
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-            let _ = smooth_platform::util::see_behind(h.0 as isize);
+            let _ = winbar_platform::util::see_behind(h.0 as isize);
         }
 
         let made = (|| -> Option<BlurPane> {
@@ -473,7 +473,7 @@ impl WindowBlurs {
             .panes
             .keys()
             .copied()
-            .filter(|h| !wanted.contains(h) || !smooth_platform::wins::exists(*h))
+            .filter(|h| !wanted.contains(h) || !winbar_platform::wins::exists(*h))
             .collect();
         for h in stale {
             if let Some(p) = self.panes.remove(&h) {
@@ -481,7 +481,7 @@ impl WindowBlurs {
             }
         }
         for &(target, r, blur, alpha) in desired {
-            if !smooth_platform::wins::exists(target) {
+            if !winbar_platform::wins::exists(target) {
                 continue;
             }
             if !self.panes.contains_key(&target) {
@@ -494,7 +494,7 @@ impl WindowBlurs {
             let mica = self.mica_brush.as_ref();
             let acrylic = self.acrylic_brush.as_ref();
             if let Some(pane) = self.panes.get_mut(&target) {
-                if !smooth_platform::wins::exists(pane.hwnd.0 as isize) {
+                if !winbar_platform::wins::exists(pane.hwnd.0 as isize) {
                     if let Some(p) = self.panes.remove(&target) {
                         Self::destroy_pane(p);
                     }
@@ -516,7 +516,7 @@ impl WindowBlurs {
             return;
         }
         if let Some(pane) = self.panes.get(&target) {
-            if smooth_platform::wins::exists(pane.hwnd.0 as isize) {
+            if winbar_platform::wins::exists(pane.hwnd.0 as isize) {
                 let _ = pane.root.SetOpacity(opacity.clamp(0.0, 1.0));
             }
         }
@@ -525,7 +525,7 @@ impl WindowBlurs {
     pub fn update_rects(&mut self, moves: &[(isize, Rect)]) {
         for &(target, r) in moves {
             if let Some(pane) = self.panes.get_mut(&target) {
-                if smooth_platform::wins::exists(pane.hwnd.0 as isize) && smooth_platform::wins::exists(target) {
+                if winbar_platform::wins::exists(pane.hwnd.0 as isize) && winbar_platform::wins::exists(target) {
                     Self::position_behind(pane, target, r);
                 }
             }
@@ -537,7 +537,7 @@ impl WindowBlurs {
             .panes
             .keys()
             .copied()
-            .filter(|h| !smooth_platform::wins::exists(*h))
+            .filter(|h| !winbar_platform::wins::exists(*h))
             .collect();
         for h in stale {
             if let Some(p) = self.panes.remove(&h) {
@@ -545,8 +545,8 @@ impl WindowBlurs {
             }
         }
         for (&target, pane) in &mut self.panes {
-            if let Some(r) = smooth_platform::wins::visible_rect(target) {
-                if smooth_platform::wins::exists(pane.hwnd.0 as isize) {
+            if let Some(r) = winbar_platform::wins::visible_rect(target) {
+                if winbar_platform::wins::exists(pane.hwnd.0 as isize) {
                     Self::position_behind(pane, target, r);
                 }
             }

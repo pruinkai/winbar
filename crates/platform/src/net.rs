@@ -1,9 +1,9 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
-pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
-use smooth_core::hush::{out, Hush};
+pub use winbar_core::bluetooth::Bluetooth;
+use winbar_core::bluetooth::{devices, kind, Level, Paired};
+use winbar_core::hush::{out, Hush};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;

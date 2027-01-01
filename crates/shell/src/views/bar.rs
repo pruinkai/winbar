@@ -1,21 +1,21 @@
 //! The bar: the islands and the pill at rest.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_compose::Align;
-use smooth_core::agents::{Maker, Phase};
-use smooth_core::bluetooth::{rings, DeviceKind};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
-use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::feeds::Sky;
-use smooth_core::i18n::{comma, pair, plural, span, tr};
-use smooth_core::stash::StashKind;
-use smooth_core::usage::{seats, Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform::media::Cmd;
-use smooth_platform::stats::{Disk, Gpu};
-use smooth_platform::tray::Pace;
+use winbar_compose::painter::Shared;
+use winbar_compose::Align;
+use winbar_core::agents::{Maker, Phase};
+use winbar_core::bluetooth::{rings, DeviceKind};
+use winbar_core::color::{Color, Palette};
+use winbar_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use winbar_core::date::{countdown, minutes, Date};
+use winbar_core::feeds::Sky;
+use winbar_core::i18n::{comma, pair, plural, span, tr};
+use winbar_core::stash::StashKind;
+use winbar_core::usage::{seats, Plan, Window};
+use winbar_core::{rect, Rect};
+use winbar_platform::media::Cmd;
+use winbar_platform::stats::{Disk, Gpu};
+use winbar_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -283,7 +283,7 @@ pub fn part(used: u64, total: u64) -> f32 {
     used as f32 / total.max(1) as f32
 }
 pub fn percent(v: f32) -> String {
-    smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
+    winbar_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
@@ -374,7 +374,7 @@ pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
     }
 }
 fn in_units(st: &State, t: f32) -> (i32, &'static str) {
-    let (t, unit) = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { (t * 1.8 + 32.0, "°F") } else { (t, "°C") };
+    let (t, unit) = if st.cfg.weather.units == winbar_core::config::Units::Fahrenheit { (t * 1.8 + 32.0, "°F") } else { (t, "°C") };
     (t.round() as i32, unit)
 }
 pub fn degrees(st: &State, t: f32) -> String {
@@ -410,7 +410,7 @@ pub fn loud(v: f32) -> char {
         _ => g::VOLUME[3],
     }
 }
-pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
+pub fn battery_glyph(b: &winbar_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
         g::CHARGING[i.min(10)]
@@ -422,7 +422,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 }
 
 /// What stands out about a battery. `rest` is for one that is simply there.
-pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Color) -> Color {
+pub fn battery_color(b: &winbar_platform::power::Battery, c: &Palette, rest: Color) -> Color {
     if b.percent <= 10 && !b.plugged {
         c.bad
     } else if b.saver {
@@ -479,7 +479,7 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Network => Some(st.net.name.clone()),
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
-        Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
+        Symbol::Battery => st.battery.as_ref().map(|b| winbar_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
     };
     symbols(st).iter().filter_map(words).collect()
@@ -669,7 +669,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, winbar_core::i18n::percent(*v))).collect();
                 chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
                     for (n, (d, v)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
@@ -706,7 +706,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 };
                                 if number {
                                     f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+                                    f.sized(&winbar_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
                                 }
                             }
                             _ => {}
@@ -724,7 +724,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
+            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(winbar_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if f.down {
                     return lines(f, if clock { &time } else { "" }, &date);
@@ -971,7 +971,7 @@ fn week(st: &State, day: Date) -> (u32, [u8; 7]) {
 
 /// Seconds since 1970 in UTC; the state keeps local time.
 pub fn utc(_: &State) -> i64 {
-    smooth_platform::util::now()
+    winbar_platform::util::now()
 }
 pub fn level_color(c: &Palette, level: u8) -> Color {
     match level {
@@ -1003,7 +1003,7 @@ pub struct AppButton {
     pub menu: Act,
     key: String,
 }
-pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
+pub fn button(st: &State, t: &winbar_core::tasks::Task) -> AppButton {
     let id = t.id.clone();
     match st.one(t) {
         Some(w) => AppButton { name: w.title.clone(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
@@ -1056,7 +1056,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
             let on = t.windows.contains(&st.active);
-            let recent = |t: &smooth_core::tasks::Task| t.windows.is_empty() && !t.pinned;
+            let recent = |t: &winbar_core::tasks::Task| t.windows.is_empty() && !t.pinned;
             if recent(t) && (i == 0 || !recent(&tasks[i - 1])) {
                 let line = if edge.upright() { rect(all.cx() - 9.0, all.y - 0.5, 18.0, 1.0) } else { rect(all.x - 0.5, all.cy() - 9.0, 1.0, 18.0) };
                 ui.p.fill(line, 0.5, c.track);
@@ -1069,7 +1069,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let s = ui.spot(cell(all, edge, SLOT + title - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
             s.alt = menu;
             let progress = st.progress(t);
-            let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
+            let far = progress.map(|p| winbar_core::i18n::percent(p.percent));
             s.tip = st.cfg.bar.labels.then(|| far.as_ref().map_or(name.clone(), |p| format!("{name} · {p}")));
             s.drag = Some(key.clone());
             s.pic = s.drag.clone();
@@ -1167,7 +1167,7 @@ pub fn greeting(st: &State) -> String {
 /// What the pill says while nothing is going on.
 fn resting(st: &State) -> String {
     match st.cfg.pill.at_rest {
-        AtRest::Date | AtRest::Weather => smooth_core::i18n::capital(&st.long_date(Date::of(st.now))),
+        AtRest::Date | AtRest::Weather => winbar_core::i18n::capital(&st.long_date(Date::of(st.now))),
         AtRest::Words if !st.cfg.pill.words.trim().is_empty() => st.cfg.pill.words.trim().into(),
         _ => greeting(st),
     }
@@ -1188,7 +1188,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
-fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+fn song(ui: &mut Ui, st: &State, t: &winbar_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -1209,7 +1209,7 @@ const LYRIC: f32 = 300.0;
 pub fn singing(st: &State) -> bool {
     st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
-fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+fn sung(ui: &mut Ui, st: &State, t: &winbar_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
     let song = [t.title.as_str(), t.artist.as_str()];
     let (line, below) = match line {
@@ -1540,7 +1540,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             (AtRest::Weather | AtRest::Date, _) => {
                 let day = Date::of(st.now);
                 f.gap(8.0);
-                f.text(smooth_core::i18n::weekday_alone(day.weekday()), 11.0, 400, c.dim);
+                f.text(winbar_core::i18n::weekday_alone(day.weekday()), 11.0, 400, c.dim);
                 f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
@@ -1725,8 +1725,8 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
-    fn plain() -> smooth_platform::util::SystemLook {
-        smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    fn plain() -> winbar_platform::util::SystemLook {
+        winbar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
@@ -1738,7 +1738,7 @@ mod tests {
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;
-        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let gfx = winbar_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         let wide = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::Pill).0;
         for name in ["Ada", "A name that takes a good deal more room"] {
@@ -1756,8 +1756,8 @@ mod tests {
     #[test]
     fn the_island_of_the_desktops_stays_as_wide_whichever_is_shown() {
         use super::*;
-        use smooth_platform::desks;
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        use winbar_platform::desks;
+        let sh = winbar_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
         for look in [Desks::Dots, Desks::Numbers] {
@@ -1776,7 +1776,7 @@ mod tests {
         use super::*;
         let mut st = State::new(Default::default(), plain());
         assert_eq!((degrees(&st, 20.4), temperature(&st, 51.6)), ("20°".into(), "52 °C".into()));
-        st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
+        st.cfg.weather.units = winbar_core::config::Units::Fahrenheit;
         assert_eq!((degrees(&st, 20.0), temperature(&st, 52.0)), ("68°".into(), "126 °F".into()));
     }
     #[test]
@@ -1789,7 +1789,7 @@ mod tests {
     #[test]
     fn a_meter_is_painted_again_only_when_it_says_something_else() {
         use super::*;
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = winbar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         (st.stats.mem_total, st.stats.mem_used) = (32 << 30, 8 << 30);
         let was = meters(&st);
@@ -1818,7 +1818,7 @@ mod tests {
 
     #[test]
     fn a_connection_in_bits_is_what_it_was_sold_as() {
-        use smooth_core::config::Bar;
+        use winbar_core::config::Bar;
         let says = |bits| {
             let bar = Bar { bits, ..Default::default() };
             [0.0, 9e4, 1.4e6, 125e6 / 8.0, 312.5e6].map(|v| super::speed(&bar, v))
@@ -1831,10 +1831,10 @@ mod tests {
     #[test]
     fn the_recycle_bin_stays_when_the_apps_are_many() {
         use super::*;
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let sh = winbar_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         st.cfg.bar.recycle_bin = true;
-        st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
+        st.tasks = (0..40).map(|i| winbar_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
         let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
         let all = crate::layout::islands(&st, &sh, &mut ctx, None);
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
@@ -1846,8 +1846,8 @@ mod tests {
     #[test]
     fn less_to_say_takes_less_room() {
         use super::*;
-        use smooth_core::config::GpuShows;
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        use winbar_core::config::GpuShows;
+        let sh = winbar_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
@@ -1868,11 +1868,11 @@ mod tests {
     #[test]
     fn nothing_on_an_upright_bar_is_wider_than_the_bar() {
         use super::*;
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let sh = winbar_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
-        st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
+        st.battery = Some(winbar_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
         st.track = Some(crate::state::tests::track("player", true));
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;
@@ -1894,7 +1894,7 @@ mod tests {
     #[test]
     fn a_magnified_icon_leaves_its_dot_free() {
         use super::*;
-        use smooth_core::config::Bar;
+        use winbar_core::config::Bar;
         for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
             let big = size * Bar::GROWTH_MAX;
             for edge in Edge::ALL.iter().copied() {
@@ -1915,7 +1915,7 @@ mod tests {
         st.sound.volume = 0.4;
         let says = |st: &State| status(st).join(" · ");
         assert_eq!(says(&st), "Not connected · Volume 40%");
-        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(125) });
+        st.battery = Some(winbar_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(125) });
         assert_eq!(says(&st), "Not connected · Volume 40% · 78%, 2h 5m left");
         (st.battery, st.sound.muted) = (None, true);
         assert_eq!(says(&st), "Not connected · Muted");
@@ -1929,9 +1929,9 @@ mod tests {
         assert_eq!((symbols(&st), opens_quick(&st)), (vec![Symbol::Microphone], false), "a program that listens does not do so for ever");
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
-        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let sh = winbar_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
-        st.cfg.status.date = smooth_core::config::DateShows::Off;
+        st.cfg.status.date = winbar_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;
         st.cfg.status.hidden = Symbol::ALL.to_vec();
@@ -1943,7 +1943,7 @@ mod tests {
         use super::*;
         let c = State::new(Default::default(), plain()).pal;
         let look = |percent, charging, plugged, saver| {
-            let b = smooth_platform::power::Battery { percent, charging, plugged, saver, minutes: None };
+            let b = winbar_platform::power::Battery { percent, charging, plugged, saver, minutes: None };
             (battery_glyph(&b), battery_color(&b, &c, c.text))
         };
         assert_eq!(look(48, false, false, false), (g::BATTERY[5], c.text));

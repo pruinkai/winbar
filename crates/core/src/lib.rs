@@ -17,7 +17,6 @@ pub mod edit;
 pub mod feeds;
 pub mod finger;
 pub mod flow;
-pub mod goals;
 pub mod gpu;
 pub mod habits;
 pub mod hush;
@@ -47,7 +46,9 @@ pub mod tray_menu;
 pub mod usage;
 pub mod wheel;
 
-pub use smooth_shapes::{color, geom, rect, Rect};
+pub use winbar_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Winbar";
+/// The name before the rename. A folder of that name may still hold what was kept then.
+pub const FORMER: &str = "Smooth";

@@ -130,65 +130,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "smooth-compose"
-version = "0.7.1"
-dependencies = [
- "smooth-motion",
- "smooth-shapes",
- "windows",
- "windows-core",
- "windows-numerics",
-]
-
-[[package]]
-name = "smooth-core"
-version = "0.7.1"
-dependencies = [
- "miniz_oxide",
- "serde",
- "serde_json",
- "smooth-shapes",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "smooth-motion"
-version = "0.7.1"
-
-[[package]]
-name = "smooth-platform"
-version = "0.7.1"
-dependencies = [
- "smooth-core",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-future",
-]
-
-[[package]]
-name = "smooth-shapes"
-version = "0.7.1"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "smooth-shell"
-version = "0.7.1"
-dependencies = [
- "serde_json",
- "smooth-compose",
- "smooth-core",
- "smooth-motion",
- "smooth-platform",
- "windows",
- "windows-core",
- "windows-numerics",
- "winresource",
-]
-
-[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -284,6 +225,65 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "winbar-compose"
+version = "0.7.1"
+dependencies = [
+ "winbar-motion",
+ "winbar-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
+name = "winbar-core"
+version = "0.7.1"
+dependencies = [
+ "miniz_oxide",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "winbar-shapes",
+]
+
+[[package]]
+name = "winbar-motion"
+version = "0.7.1"
+
+[[package]]
+name = "winbar-platform"
+version = "0.7.1"
+dependencies = [
+ "winbar-core",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+]
+
+[[package]]
+name = "winbar-shapes"
+version = "0.7.1"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "winbar-shell"
+version = "0.7.1"
+dependencies = [
+ "serde_json",
+ "winbar-compose",
+ "winbar-core",
+ "winbar-motion",
+ "winbar-platform",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
 
 [[package]]
 name = "windows"

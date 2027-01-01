@@ -1,9 +1,9 @@
 //! Searchable keyboard shortcuts overlay (Win + /).
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::{plural, tr};
-use smooth_core::rect;
-use smooth_core::shortcuts;
+use winbar_core::i18n::{plural, tr};
+use winbar_core::rect;
+use winbar_core::shortcuts;
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
@@ -39,8 +39,9 @@ pub fn draw(ui: &mut Ui) {
 
     let query = st.draft(Field::Shortcuts);
     let keys = &st.cfg.tiling.keys;
-    let total = shortcuts::all(keys).len();
-    let hits = shortcuts::search(query, keys);
+    let apps = &st.cfg.general.app_shortcuts;
+    let total = shortcuts::all(keys, apps).len();
+    let hits = shortcuts::search(query, keys, apps);
 
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
@@ -69,7 +70,7 @@ pub fn draw(ui: &mut Ui) {
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let hits = shortcuts::search(st.draft(Field::Shortcuts), &st.cfg.tiling.keys);
+    let hits = shortcuts::search(st.draft(Field::Shortcuts), &st.cfg.tiling.keys, &st.cfg.general.app_shortcuts);
     let mut a = ui.p.area();
     a.cut_top(4.0);
     let mut last_cat = "";
@@ -86,7 +87,7 @@ pub fn body(ui: &mut Ui) {
         ui.center(&s.keys, badge, 12.0, 600, c.text);
         let tx = r.x + 12.0;
         let tw = (badge.x - 12.0 - tx).max(1.0);
-        ui.text(s.title, rect(tx, r.y + 7.0, tw, 19.0), 13.5, 600, c.text);
-        ui.text(s.detail, rect(tx, r.y + 26.0, tw, 16.0), 11.5, 400, c.dim);
+        ui.text(&s.title, rect(tx, r.y + 7.0, tw, 19.0), 13.5, 600, c.text);
+        ui.text(&s.detail, rect(tx, r.y + 26.0, tw, 16.0), 11.5, 400, c.dim);
     }
 }

@@ -1,5 +1,5 @@
 //! Small helpers shared by the other modules.
-use smooth_core::color::{rgb, Contrast};
+use winbar_core::color::{rgb, Contrast};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,13 +54,84 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Winbar`, or `WINBAR_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("SMOOTH_HOME") {
+    if let Some(p) = std::env::var_os("WINBAR_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join(winbar_core::APP)
+}
+
+/// The first start under this name, with nothing of its own yet: brings along what Smooth kept, the settings, the tasks
+/// and the pictures that were copied. Nothing is taken away from the old folder, so one can go back.
+pub fn bring_along() {
+    if std::env::var_os("WINBAR_HOME").is_some() {
+        return;
+    }
+    let new = data_dir();
+    let old = new.with_file_name(winbar_core::FORMER);
+    if new.exists() || !old.join("config.toml").is_file() {
+        return;
+    }
+    // All or nothing: half of it is not started from. What does not work leaves the old folder as it is.
+    let part = new.with_extension("moving");
+    let _ = std::fs::remove_dir_all(&part);
+    if bring(&old, &part, &new).and_then(|()| std::fs::rename(&part, &new)).is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+}
+
+/// Copies what `from` holds into `into`, as Winbar's: sealed files get the new seal in front, text that names a place in
+/// `from` names the matching place in `to` now (which may be where `into` ends up), and the dates come along. `from`
+/// itself is left as it is.
+pub fn bring(from: &Path, into: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(into)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (there, here) = (entry.path(), into.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            bring(&there, &here, &to.join(entry.file_name()))?;
+            continue;
+        }
+        let b = crate::vault::reseal(std::fs::read(&there)?);
+        // Text says where the files were; a picture carries nothing but its seal.
+        let b = if holds_text(&there) {
+            let sealed = crate::vault::sealed(&b);
+            match crate::vault::unseal(b.clone()).ok().and_then(|t| String::from_utf8(t).ok()) {
+                Some(t) => {
+                    let t = moved(&t, from, to).into_bytes();
+                    if sealed {
+                        crate::vault::seal(t)
+                    } else {
+                        t
+                    }
+                }
+                // Sealed with a key that is gone: it stays what it is.
+                None => b,
+            }
+        } else {
+            b
+        };
+        std::fs::write(&here, b)?;
+        // The dates tell what is old and what just changed, so they come along.
+        if let (Ok(when), Ok(f)) = (std::fs::metadata(&there)?.modified(), std::fs::File::options().write(true).open(&here)) {
+            let _ = f.set_modified(when);
+        }
+    }
+    Ok(())
+}
+
+/// The files that may say where another one is: `stash.json` names its pictures, `config.toml` an icon.
+fn holds_text(p: &Path) -> bool {
+    p.extension().is_some_and(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "json" | "toml" | "txt"))
+}
+
+/// A path into `from` leads into `to`: as it stands, and as JSON writes it, with every backslash twice.
+fn moved(s: &str, from: &Path, to: &Path) -> String {
+    let twice = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+    let s = s.replace(&format!("{}\\\\", twice(from)), &format!("{}\\\\", twice(to)));
+    s.replace(&format!("{}\\", from.display()), &format!("{}\\", to.display()))
 }
 
 pub fn now() -> i64 {
@@ -231,7 +302,7 @@ pub fn first_day() -> usize {
 }
 
 /// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
-pub fn short_date(d: smooth_core::date::Date) -> String {
+pub fn short_date(d: winbar_core::date::Date) -> String {
     let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
     let mut b = [0u16; 128];
     unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
@@ -305,7 +376,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            language: smooth_core::i18n::detect(&ui_language()),
+            language: winbar_core::i18n::detect(&ui_language()),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
@@ -454,7 +525,7 @@ pub fn files() -> String {
     home.filter(|_| taken("Folder") || taken("Directory")).unwrap_or_else(explorer)
 }
 fn by_explorer(command: &str) -> bool {
-    let program = smooth_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
+    let program = winbar_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
 /// Show a file selected in its folder.
@@ -501,9 +572,8 @@ pub fn foreground(w: HWND) {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        let _ = SendInput(&nothing, size_of::<INPUT>() as i32);
+        if !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }
@@ -736,13 +806,56 @@ pub fn give_back() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn what_smooth_kept_is_brought_along() {
+        use crate::vault;
+        use std::time::{Duration, SystemTime};
+        let dir = std::env::temp_dir().join(format!("winbar-bring-{}", std::process::id()));
+        let (old, new) = (dir.join("Smooth"), dir.join("Winbar"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(old.join("stash").join("abc")).unwrap();
+        let (was, is) = (old.display().to_string(), new.display().to_string());
+        let (was2, is2) = (was.replace('\\', "\\\\"), is.replace('\\', "\\\\"));
+        let icon = format!("icon = '{was}\\webapps\\a.ico'");
+        std::fs::write(old.join("config.toml"), format!("{icon}\npath = \"{was2}\\\\x.ico\"\nother = 'C:\\\\SmoothApps\\\\x.ico'\nstart_button = \"smooth\"\n")).unwrap();
+        std::fs::write(old.join("todos.json"), b"[{\"what\":\"a task\"}]").unwrap();
+        // What Smooth sealed: the list of the copied pictures, which says where each one is, and one of them.
+        std::fs::write(old.join("stash.json"), vault::as_smooth(format!("{{\"picture\":\"{was2}\\\\stash\\\\abc\\\\a.png\"}}").into_bytes())).unwrap();
+        let png = b"\x89PNG a picture".to_vec();
+        std::fs::write(old.join("stash").join("abc").join("a.png"), vault::as_smooth(png.clone())).unwrap();
+        std::fs::write(old.join("plain.png"), [0, 1, 2]).unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(10 * 86400);
+        for p in [old.join("todos.json"), old.join("stash").join("abc").join("a.png")] {
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(long_ago).unwrap();
+        }
+        // The way the first start does it: staged beside the goal, then renamed into place.
+        let part = dir.join("Winbar.moving");
+        super::bring(&old, &part, &new).unwrap();
+        std::fs::rename(&part, &new).unwrap();
+        let config = std::fs::read_to_string(new.join("config.toml")).unwrap();
+        assert!(!config.contains("moving"), "it names the staging folder: {config}");
+        assert!(config.contains(&format!("icon = '{is}\\webapps\\a.ico'")), "{config}");
+        assert!(config.contains(&format!("path = \"{is2}\\\\x.ico\"")), "{config}");
+        assert!(config.contains("other = 'C:\\\\SmoothApps\\\\x.ico'") && config.contains("start_button = \"smooth\""), "{config}");
+        assert_eq!(std::fs::read_to_string(new.join("todos.json")).unwrap(), "[{\"what\":\"a task\"}]");
+        let stash = String::from_utf8(vault::read(new.join("stash.json")).unwrap()).unwrap();
+        assert!(stash.contains(&format!("{is2}\\\\stash\\\\abc\\\\a.png")) && !stash.contains("Smooth"), "{stash}");
+        assert_eq!(vault::read(new.join("stash").join("abc").join("a.png")).unwrap(), png);
+        assert_eq!(std::fs::read(new.join("plain.png")).unwrap(), [0, 1, 2]);
+        for p in [new.join("todos.json"), new.join("stash").join("abc").join("a.png")] {
+            assert!(std::fs::metadata(p).unwrap().modified().unwrap() < SystemTime::now() - Duration::from_secs(9 * 86400), "the date did not come along");
+        }
+        assert!(vault::sealed(&std::fs::read(new.join("stash.json")).unwrap()), "it is sealed the way Winbar does");
+        assert!(std::fs::read(old.join("stash.json")).unwrap().starts_with(b"Smooth sealed"), "nothing was taken away");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
         assert!(![r"D:\", "D:", r"\\server\share", r"\\server\share\", "a.txt", r"\a.txt", r"D:\a\..", ""].iter().any(|f| super::can_go(f)));
     }
     #[test]
     fn a_file_that_is_too_long_is_not_read() {
-        let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("winbar-read-{}", std::process::id()));
         std::fs::write(&p, "12345").unwrap();
         assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
         std::fs::remove_file(&p).unwrap();

@@ -11,15 +11,15 @@ use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
-use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
-use smooth_core::edit::{Move, TextBox};
-use smooth_core::finger::{self, Finger, Lift, Step, Under};
-use smooth_core::i18n::{plural, tr};
-use smooth_core::layout::{drop_at, drop_index, move_item, Item, Seat};
-use smooth_core::start::{Drag, Target, Tile};
-use smooth_core::{rect, Rect};
-use smooth_platform::{apps, audio, clipboard, keys, util, wins};
+use winbar_compose::reading::starts_rtl;
+use winbar_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use winbar_core::edit::{Move, TextBox};
+use winbar_core::finger::{self, Finger, Lift, Step, Under};
+use winbar_core::i18n::{plural, tr};
+use winbar_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use winbar_core::start::{Drag, Target, Tile};
+use winbar_core::{rect, Rect};
+use winbar_platform::{apps, audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -327,7 +327,7 @@ impl App {
         self.set(|c| {
             d.pins(&mut c.bar);
             if matches!(d.to, TrayDrop::Among(_)) {
-                c.bar.tray_order = smooth_core::layout::reorder(&c.bar.tray_order, &row);
+                c.bar.tray_order = winbar_core::layout::reorder(&c.bar.tray_order, &row);
             }
         });
     }
@@ -659,7 +659,7 @@ impl App {
                 _ => None,
             };
             // Keep the keyboard until the release replaces the menu.
-            if !smooth_core::tasks::switch_menu(open, requested) {
+            if !winbar_core::tasks::switch_menu(open, requested) {
                 return self.leave_menu();
             }
         }
@@ -825,7 +825,7 @@ impl App {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let pid = winbar_platform::tray::owner_pid(icon);
                                 let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
@@ -938,7 +938,7 @@ impl App {
                 let all = self.st.cfg.quick.all_screens;
                 for x in self.st.screens.iter_mut().filter(|x| all || x.monitor == *m) {
                     x.level = v;
-                    let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
+                    let _ = self.to.light.send(winbar_platform::power::Cmd::Set(x.monitor, v));
                 }
                 self.dirty |= topic::SOUND;
             }
@@ -960,26 +960,26 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
-            Slide::TileInnerGap => self.set(|c| c.tiling.inner_gap = (v * smooth_core::config::Tiling::INNER_MAX as f32).round() as u16),
-            Slide::TileOuterGap => self.set(|c| c.tiling.outer_gap = (v * smooth_core::config::Tiling::OUTER_MAX as f32).round() as u16),
+            Slide::TileInnerGap => self.set(|c| c.tiling.inner_gap = (v * winbar_core::config::Tiling::INNER_MAX as f32).round() as u16),
+            Slide::TileOuterGap => self.set(|c| c.tiling.outer_gap = (v * winbar_core::config::Tiling::OUTER_MAX as f32).round() as u16),
             Slide::TileBorderGrab => self.set(|c| {
-                use smooth_core::config::Tiling;
+                use winbar_core::config::Tiling;
                 c.tiling.border_grab = (Tiling::GRAB_MIN as f32 + (Tiling::GRAB_MAX - Tiling::GRAB_MIN) as f32 * v).round() as u16
             }),
             Slide::TileResizeStep => self.set(|c| {
-                use smooth_core::config::Tiling;
+                use winbar_core::config::Tiling;
                 c.tiling.resize_step = (Tiling::STEP_MIN as f32 + (Tiling::STEP_MAX - Tiling::STEP_MIN) as f32 * v).round() as u16
             }),
             Slide::ActiveWindowOpacity => self.set(|c| {
-                use smooth_core::config::Tiling;
+                use winbar_core::config::Tiling;
                 c.tiling.active_opacity = (Tiling::WINDOW_OPACITY_MIN as f32 + (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32 * v).round() as u8
             }),
             Slide::InactiveWindowOpacity => self.set(|c| {
-                use smooth_core::config::Tiling;
+                use winbar_core::config::Tiling;
                 c.tiling.inactive_opacity = (Tiling::WINDOW_OPACITY_MIN as f32 + (Tiling::WINDOW_OPACITY_MAX - Tiling::WINDOW_OPACITY_MIN) as f32 * v).round() as u8
             }),
             Slide::ScratchpadOpacity => self.set(|c| {
-                use smooth_core::config::Tiling;
+                use winbar_core::config::Tiling;
                 c.tiling.scratchpad_opacity = (v * Tiling::SCRATCHPAD_OPACITY_MAX as f32).round() as u8
             }),
         }
@@ -988,7 +988,7 @@ impl App {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {
-                let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                let _ = self.to.media.send(winbar_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
@@ -1230,7 +1230,7 @@ impl App {
         let mut row = all.clone();
         row.sort_by_key(|w| self.st.opened.iter().position(|o| o == w));
         // An app that is not in use comes forward with the window used last.
-        let to = smooth_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
+        let to = winbar_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
         if to != now {
             self.close(false);
             self.flipped = Some((to, Instant::now()));
@@ -1282,6 +1282,9 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::PickShortcutApp)) {
+            return Some(Field::ShortcutAppSearch);
+        }
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
@@ -1441,6 +1444,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::ShortcutAppSearch => self.dirty |= topic::VIEW,
             _ => {}
         }
     }
@@ -1465,7 +1469,7 @@ impl App {
                 self.dirty |= topic::VIEW;
                 return;
             }
-            if let Some(name) = smooth_core::config::vk_to_key_name(k.0) {
+            if let Some(name) = winbar_core::config::vk_to_key_name(k.0) {
                 self.st.rebinding = None;
                 self.set(move |c| c.tiling.keys.set(bind, name.clone()));
             }
@@ -1483,7 +1487,14 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
-            VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if menu => {
+                if self.st.field == Some(Field::ShortcutAppSearch) && !self.st.draft(Field::ShortcutAppSearch).is_empty() {
+                    self.st.drafts.insert(Field::ShortcutAppSearch, TextBox::default());
+                    self.dirty |= topic::EDIT | topic::VIEW;
+                    return;
+                }
+                return self.leave_menu();
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1866,7 +1877,21 @@ impl App {
             Key::LaunchTerminal => self.launch_terminal(),
             Key::LaunchBrowser => self.launch_browser(),
             Key::LaunchFiles => self.launch_files(),
-            Key::Goals => toggle(self, What::Goals, false),
+            Key::LaunchApp(idx) => self.launch_app_shortcut(idx),
+            Key::Recorded { mods, vk } => {
+                let target = self.st.recording_app_shortcut;
+                self.set_recording_app_shortcut(None);
+                if vk != VK_ESCAPE.0 {
+                    if let (Some(idx), Some(name)) = (target, winbar_core::config::vk_to_key_name(vk)) {
+                        self.set(move |c| {
+                            if let Some(entry) = c.general.app_shortcuts.get_mut(idx) {
+                                entry.mods = mods;
+                                entry.key = name;
+                            }
+                        });
+                    }
+                }
+            }
             Key::Mouse(ev) => {
                 if !self.run.trial && !self.run.hands_off && !self.game {
                     let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.clone()).unwrap_or_default();
@@ -1887,9 +1912,10 @@ impl App {
                     && wins::foreground() != h
                     && wins::exists(h)
                 {
-                    wins::front(h);
                     let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.as_str()).unwrap_or("");
-                    self.tiler.on_foreground(&self.st.cfg, self.st.accent, desk, h);
+                    self.tiler.prepare_focus(&self.st.cfg, self.st.accent, desk, h);
+                    self.schedule_tile_anim();
+                    wins::front(h);
                 }
             }
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1959,6 +1985,10 @@ impl App {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
                 if let Some(h) = to {
+                    keys::reset_hover();
+                    let desk = self.st.desks.all.get(self.st.desks.shown).map(|d| d.id.as_str()).unwrap_or("");
+                    self.tiler.prepare_focus(&self.st.cfg, self.st.accent, desk, h);
+                    self.schedule_tile_anim();
                     wins::activate(h);
                 }
             }
@@ -1992,7 +2022,7 @@ impl App {
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
     fn begin_switch(&mut self, back: bool, same: bool) {
-        use smooth_core::tasks::{begin, by_use, nearby};
+        use winbar_core::tasks::{begin, by_use, nearby};
         self.windows();
         self.switch_on = self.here();
         let st = &mut self.st;
@@ -2057,7 +2087,7 @@ impl App {
             return;
         }
         self.switch_all.retain(|x| *x != h);
-        self.st.selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
+        self.st.selected = winbar_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
         self.dirty |= topic::VIEW;
         if self.switch_all.is_empty() {
             self.end_switch(true);
@@ -2111,7 +2141,7 @@ impl App {
         }
     }
     fn filter_switcher(&mut self) {
-        use smooth_core::search::{other_layout, score, score_exact};
+        use winbar_core::search::{other_layout, score, score_exact};
         let q = self.st.draft(Field::Filter).trim().to_string();
         let other = other_layout(&q);
         let st = &self.st;
@@ -2354,7 +2384,7 @@ impl App {
         });
     }
     pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, pictures: Vec<Vec<u8>>, text: Option<String>) {
-        use smooth_core::stash::StashKind;
+        use winbar_core::stash::StashKind;
         let goal = self.index(h).and_then(|n| {
             let (x, y) = self.screens[n].desktop_point(at.0, at.1);
             self.goal(n, x, y, load)
@@ -2561,7 +2591,7 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
-        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        st.cfg.bar.apps_on = winbar_core::config::AppsOn::Own;
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
         // Those without room on the bar come out, and the desktop.
         let more = What::Widget(Island::Apps);

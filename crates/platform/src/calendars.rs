@@ -1,8 +1,8 @@
 //! Days in other calendars than the Gregorian one. Windows has those in its ICU, which is only loaded once one is wanted.
-use smooth_core::calendars::{locale, vietnamese, Day};
-use smooth_core::config::Calendar;
-use smooth_core::date::Date;
-use smooth_core::i18n;
+use winbar_core::calendars::{locale, vietnamese, Day};
+use winbar_core::config::Calendar;
+use winbar_core::date::Date;
+use winbar_core::i18n;
 use std::cell::RefCell;
 use std::ffi::{c_void, CString};
 use std::rc::Rc;

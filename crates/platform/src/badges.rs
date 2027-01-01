@@ -3,8 +3,8 @@
 use crate::notify::{database, stamp, Cmd, EPOCH, SECOND, TURN};
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::looks::Looks;
-use smooth_core::toast::badge;
+use winbar_core::looks::Looks;
+use winbar_core::toast::badge;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};

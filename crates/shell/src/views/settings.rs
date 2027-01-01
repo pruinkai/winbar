@@ -4,15 +4,15 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::*;
-use smooth_core::date::minutes;
-use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
-use smooth_core::release::Version;
-use smooth_core::search::mentions;
-use smooth_core::stash::Stash;
-use smooth_core::tasks::Aside;
-use smooth_core::usage::seats;
-use smooth_core::{rect, Rect};
+use winbar_core::config::*;
+use winbar_core::date::minutes;
+use winbar_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
+use winbar_core::release::Version;
+use winbar_core::search::mentions;
+use winbar_core::stash::Stash;
+use winbar_core::tasks::Aside;
+use winbar_core::usage::seats;
+use winbar_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
@@ -49,7 +49,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(8.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+    ui.text(winbar_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(4.0);
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
@@ -545,8 +545,8 @@ fn general(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Basics"));
-    let all = smooth_core::i18n::locales();
-    let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
+    let all = winbar_core::i18n::locales();
+    let label = winbar_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
     let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Language"), "", label, widest, Menu::Language);
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
@@ -562,7 +562,7 @@ fn general(l: &mut List) {
     l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), calendar_name(second), widest, Menu::SecondCalendar);
     l.section("Windows");
     if !st.installed {
-        l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
+        l.button(tr("Install Winbar"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
     }
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -968,7 +968,7 @@ fn apps(l: &mut List) {
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
-        l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
+        l.amount(tr("How much they grow"), &winbar_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
     }
     if cfg.look.style == MotionStyle::Springy {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);
@@ -1021,7 +1021,7 @@ fn tiling(l: &mut List) {
     );
     l.toggle(tr("Custom window borders"), tr("Set active and inactive border colours on tiled windows"), t.active_border, |c| c.tiling.active_border ^= true);
     if t.active_border {
-        border_swatches(l, tr("Active border colour"), tr("A = Smooth accent · ∅ = Hidden · W = Windows default"), &t.active_border_colour, true);
+        border_swatches(l, tr("Active border colour"), tr("A = Winbar accent · ∅ = Hidden · W = Windows default"), &t.active_border_colour, true);
         border_swatches(l, tr("Inactive border colour"), tr("W = Windows default · ∅ = Hidden · S = Subtle accent"), &t.inactive_border_colour, false);
     }
     l.amount(
@@ -1116,11 +1116,11 @@ fn border_swatches(l: &mut List, title: &str, sub: &str, current: &str, active: 
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 29.0;
         let (col, letter, fg) = match *hex {
-            "" => (st.accent, "A", smooth_core::color::rgb(0x101014)),
+            "" => (st.accent, "A", winbar_core::color::rgb(0x101014)),
             "off" => (c.track, "∅", c.dim),
             "default" => (c.well, "W", c.text),
-            "subtle" => (st.accent.mix(smooth_core::color::rgb(0x1e1e2e), 0.65), "S", smooth_core::color::rgb(0xffffff)),
-            _ => (smooth_core::color::Color::parse(hex).unwrap_or(st.accent), "", smooth_core::color::rgb(0x101014)),
+            "subtle" => (st.accent.mix(winbar_core::color::rgb(0x1e1e2e), 0.65), "S", winbar_core::color::rgb(0xffffff)),
+            _ => (winbar_core::color::Color::parse(hex).unwrap_or(st.accent), "", winbar_core::color::rgb(0x101014)),
         };
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if *hex == "#ffffff" || *hex == "off" || *hex == "default" {
@@ -1234,7 +1234,7 @@ fn search(l: &mut List) {
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
     let now = cfg.bar.start_button;
     let mut buttons = vec![
-        (smooth_core::APP.to_string(), now == StartButton::Smooth, look(StartButton::Smooth)),
+        (winbar_core::APP.to_string(), now == StartButton::Winbar, look(StartButton::Winbar)),
         (tr("Squares").into(), now == StartButton::Squares, look(StartButton::Squares)),
         // Choosing it again is the way to another one.
         (tr("Picture…").into(), now == StartButton::Picture, Act::ChooseIcon(super::bar::START.into())),
@@ -1346,6 +1346,36 @@ fn keys(l: &mut List) {
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
+    l.section(tr("App shortcuts"));
+    l.note(tr("Choose an app and press a shortcut with Win, Ctrl, or Alt. Press Esc to cancel."));
+    l.button(
+        tr("Add app shortcut"),
+        tr("Launch any installed app on the active monitor"),
+        tr("Choose app"),
+        Act::Open(What::Menu(Menu::PickShortcutApp)),
+    );
+    for (idx, entry) in cfg.general.app_shortcuts.iter().enumerate() {
+        let title_owned = st.app_name(&entry.app);
+        let title = if title_owned.is_empty() { entry.name.as_str() } else { title_owned.as_str() };
+        let active = st.recording_app_shortcut == Some(idx);
+        let sub = if active { tr("Hold Win, Ctrl, or Alt and press a key…") } else { tr("Opens on active monitor") };
+        let formatted = entry.display_keys();
+        let label = if active {
+            tr("Press shortcut…")
+        } else if formatted.is_empty() {
+            tr("Set shortcut")
+        } else {
+            formatted.as_str()
+        };
+        let bw = l.ui.p.measure(label, 13.0, 600).ceil() + 32.0;
+        let del_w = 32.0;
+        if let Some(q) = l.row(title, sub, bw + 6.0 + del_w) {
+            let del = rect(q.right() - del_w, q.cy() - 16.0, del_w, 32.0);
+            l.ui.icon_button(del, g::DELETE, tr("Remove shortcut"), Act::RemoveAppShortcut(idx));
+            let btn = rect(del.x - 6.0 - bw, q.cy() - 16.0, bw, 32.0);
+            l.ui.button(btn, None, label, if active { Kind::Primary } else { Kind::Normal }, Act::RecordAppShortcut(idx));
+        }
+    }
     let tk = &cfg.tiling.keys;
     l.section(tr("Tiling shortcuts"));
     l.toggle(tr("Window tiling"), tr("Off uses regular Windows window management"), cfg.tiling.enabled, |c| c.tiling.enabled ^= true);
@@ -1371,7 +1401,6 @@ fn keys(l: &mut List) {
             TileBind::Terminal => (tr("Open terminal"), tr("Launch your configured terminal")),
             TileBind::Browser => (tr("Open browser"), tr("Launch your configured or default browser")),
             TileBind::FileManager => (tr("Open file manager"), tr("Launch your configured file manager or Explorer")),
-            TileBind::Goals => (tr("Monetary goals"), tr("Open your monetary goals and progress tracker")),
         };
         let active = st.rebinding == Some(bind);
         let prefix = match bind {
@@ -1391,7 +1420,7 @@ fn keys(l: &mut List) {
         Act::Set(Rc::new(|c| c.tiling.keys = TilingKeys::default())),
     );
     l.section(tr("All shortcuts"));
-    let search_sub = format!("Press Win + {} anywhere to search Smooth and tiling shortcuts", tk.shortcuts);
+    let search_sub = format!("Press Win + {} anywhere to search Winbar and tiling shortcuts", tk.shortcuts);
     l.button(tr("Search all shortcuts"), &search_sub, tr("Open"), Act::Open(What::Shortcuts));
     let focus_k = format!("Win + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
     let swap_k = format!("Win + Shift + {} / {} / {} / {}", tk.left, tk.down, tk.up, tk.right);
@@ -1412,11 +1441,9 @@ fn keys(l: &mut List) {
     let term_k = format!("Win + {}", tk.terminal);
     let browser_k = format!("Win + Shift + {}", tk.browser);
     let files_k = format!("Win + Shift + {}", tk.file_manager);
-    let goals_k = format!("Win + {}", tk.goals);
     for (k, t) in [
         (shortcuts_k.as_str(), tr("Keyboard shortcuts")),
         (toggle_k.as_str(), tr("Toggle window tiling")),
-        (goals_k.as_str(), tr("Monetary goals")),
         ("Win + 1…9", tr("Switch workspace")),
         ("Win + Shift / Ctrl + 1…9", tr("Move window to workspace")),
         (pin_k.as_str(), tr("Pin window across workspaces")),
@@ -1467,9 +1494,9 @@ fn asked(o: Outcome, who: Who) -> String {
         Outcome::Missing if who == Who::Claude => tr("Claude Code was not found on this computer"),
         Outcome::Missing => tr("Codex was not found on this computer"),
         Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
-        Outcome::Silent => return tr("{} did not answer. Smooth will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
+        Outcome::Silent => return tr("{} did not answer. Winbar will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
         Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan?"),
-        Outcome::Spent => tr("Stopped until Smooth restarts, as asking was not free"),
+        Outcome::Spent => tr("Stopped until Winbar restarts, as asking was not free"),
     }
     .into()
 }
@@ -1517,7 +1544,7 @@ fn ai(l: &mut List) {
         c.ai.codex |= c.ai.ask_codex;
     });
     for (i, s) in cfg.ai.sources.iter().enumerate() {
-        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
+        let name = if s.starts_with("https://") { short_url(s) } else { winbar_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {
             Some(0) => tr("No limits in there").to_string(),
             Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
@@ -1536,7 +1563,7 @@ fn ai(l: &mut List) {
                 [w] => limit(&cfg.ai, w.used),
                 all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
             };
-            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(smooth_core::i18n::comma());
+            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(winbar_core::i18n::comma());
             let to = |s: Showing| -> Change {
                 let id = p.id.clone();
                 Rc::new(move |c: &mut Config| {
@@ -1608,7 +1635,7 @@ fn privacy(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-    l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+    l.note(tr("Login codes are forgotten when Winbar closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
@@ -1623,7 +1650,7 @@ fn privacy(l: &mut List) {
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
-    l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+    l.button(tr("Your data"), "", tr("Open folder"), Act::Url(winbar_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
 }
@@ -1631,13 +1658,13 @@ fn privacy(l: &mut List) {
 fn about(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(smooth_core::APP);
+    l.section(winbar_core::APP);
     let u = &st.update;
     let title = format!("{} {}", tr("Version"), Version::own());
     let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
     match (&u.stage, u.newer()) {
         (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-        (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+        (_, Some(r)) => l.button(&title, &tr("Winbar {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
         (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
@@ -1666,15 +1693,15 @@ fn accent(l: &mut List) {
             "windows" => "W",
             _ => "",
         };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
+        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| winbar_core::color::readable(winbar_core::color::rgb(c)));
+        let col = own.or(winbar_core::color::Color::parse(hex)).unwrap_or(st.accent);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if *hex == "#ffffff" {
             // It would be lost on light glass.
             l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
         }
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center(letter, r, 11.0, 600, winbar_core::color::rgb(0x101014));
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);

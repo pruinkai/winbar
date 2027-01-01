@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
-use smooth_platform::{taskbar, util};
+use winbar_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use windows::Win32::System::Threading::*;
 pub const PANIC: u32 = 101;
 
 /// Tells a copy that is started after a crash how many there were in a row.
-const CRASHES: &str = "SMOOTH_CRASHES";
+const CRASHES: &str = "WINBAR_CRASHES";
 
 fn spawn(how: &str, pid: u32, crashes: u32) {
     if let Ok(exe) = std::env::current_exe() {
@@ -45,8 +45,8 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
 
 /// Everything we have changed about Explorer.
 pub fn give_back() {
-    smooth_platform::wins::restore_hidden_file();
-    smooth_platform::indicator::restore();
+    winbar_platform::wins::restore_hidden_file();
+    winbar_platform::indicator::restore();
     let rooms = taskbar::hidden().then(taskbar::Rooms::now);
     taskbar::restore();
     if let Some(rooms) = rooms {
@@ -81,7 +81,7 @@ pub fn watch(pid: u32) {
         }
     };
     if !running() {
-        smooth_platform::wins::peek(None);
+        winbar_platform::wins::peek(None);
     }
     put_back();
     let row = end.and_then(|(code, lived)| again(code, lived, before));
@@ -101,7 +101,7 @@ pub fn watch(pid: u32) {
 /// Each data folder has its own instance.
 fn name() -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
+    HSTRING::from(format!("Local\\WinbarShell-{id:016x}"))
 }
 fn running() -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "pruinkai/winbar";
+pub const REPO: &str = "pruinkai/winbar-releases";
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "winbar-arm64.exe" } else { "winbar.exe" };
 /// Nothing this program has a reason to be bigger than.
@@ -151,12 +151,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/pruinkai/winbar/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/pruinkai/winbar-releases/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": FILE, "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/pruinkai/winbar/releases/assets/1",
-                "browser_download_url": "https://github.com/pruinkai/winbar/releases/download/v0.3.0/winbar.exe",
+                "url": "https://api.github.com/repos/pruinkai/winbar-releases/releases/assets/1",
+                "browser_download_url": "https://github.com/pruinkai/winbar-releases/releases/download/v0.3.0/winbar.exe",
             }],
         });
         change(&mut v);
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/pruinkai/winbar-shell/releases/download/v0.3.0/winbar.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/pruinkai/winbar/releases/download/v0.3.0/winbar.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/pruinkai/winbar-releases/releases/download/v0.3.0/winbar.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]

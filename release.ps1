@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $cargoToml = Join-Path $root 'Cargo.toml'
 $exe = Join-Path $root 'target\release\winbar.exe'
-$repo = 'pruinkai/winbar'
+$repo = 'pruinkai/winbar-releases'
 
 if ($Version -and $Bump) {
     throw 'Specify either an explicit -Version or -Bump, not both.'
@@ -140,15 +140,10 @@ try {
     & git push origin $tag
     if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tag." }
 
-    $ghArgs = @('release', 'create', $tag, $exe, '--title', "Winbar $tag", '--latest')
-    if ($Notes) {
-        $ghArgs += @('--notes', $Notes)
-    }
-    else {
-        $ghArgs += '--generate-notes'
-    }
+    $releaseNotes = if ($Notes) { $Notes } else { "Winbar $tag" }
+    $ghArgs = @('release', 'create', $tag, $exe, '-R', $repo, '--target', 'main', '--title', "Winbar $tag", '--latest', '--notes', $releaseNotes)
 
-    Write-Host "Publishing GitHub Release $tag..." -ForegroundColor Cyan
+    Write-Host "Publishing GitHub Release $tag to $repo..." -ForegroundColor Cyan
     & gh @ghArgs
     if ($LASTEXITCODE -ne 0) {
         throw "gh release create failed with exit code $LASTEXITCODE"

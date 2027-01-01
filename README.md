@@ -1,17 +1,66 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Winbar</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<p align="center">A shell and tiling window manager for Windows 11: a floating bar of glass islands, one pill that grows into whatever you need, and modular extensions.</p>
 <p align="center"><a href="https://github.com/pruinkai/winbar/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Winbar takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+Winbar takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings, and adds Dwindle window tiling,
+workspaces, a scratchpad and modular extensions. It is one native program written in Rust, drawn by the compositor that Windows
+itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.7.4, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `winbar --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+
+## Window tiling
+
+Winbar includes a Hyprland-style **Dwindle (BSP) tiling window manager** built right into the shell. Leave it on for automatic,
+keyboard-driven layouts, or press <kbd>Win</kbd>+<kbd>T</kbd> to toggle tiling off and return to standard Windows window
+management at any time.
+
+- **Automatic Dwindle layouts:** New windows split the focused area automatically with spring animations, configurable inner and
+  outer gaps, and per-app floating rules.
+- **Workspaces & multi-monitor:** Press <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> to jump between workspaces (new ones are created
+  as needed) and <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>9</kbd> or <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd>
+  to move the focused window there. Directional focus (<kbd>Win</kbd>+arrows) and swaps (<kbd>Win</kbd>+<kbd>Shift</kbd>+arrows)
+  cross monitor boundaries, and <kbd>Win</kbd>+<kbd>Ctrl</kbd>+arrows resize splits.
+- **Mouse & focus helpers:** <kbd>Win</kbd>+left-drag swaps two tiles, and <kbd>Win</kbd>+right-drag resizes splits from anywhere
+  inside a tiled window. Optional focus-follows-mouse, cursor warping, and hiding the cursor while typing are available under
+  *Settings*.
+- **Scratchpad & pinning:** <kbd>Win</kbd>+<kbd>S</kbd> drops down a floating scratchpad overlay (with optional backdrop dim and
+  blur), and <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>S</kbd> moves the focused window into or out of it. <kbd>Win</kbd>+<kbd>P</kbd>
+  pins a floating window on top across all workspaces.
+- **Window styling:** Customize active and inactive window borders (accent colour, custom `#rrggbb` hex, subtle, or hidden),
+  window corner rounding, active and inactive opacity, and backdrop blur.
+- **Tiling controls:** <kbd>Win</kbd>+<kbd>Q</kbd> closes the focused window, <kbd>Win</kbd>+<kbd>F</kbd> floats or re-tiles it,
+  <kbd>Win</kbd>+<kbd>M</kbd> toggles monocle mode to fill the work area, <kbd>Win</kbd>+<kbd>J</kbd> flips the split direction,
+  and <kbd>Win</kbd>+<kbd>R</kbd> retiles the desktop.
+- **Layout presets & searchable shortcuts:** Automatic US (ANSI) and German (QWERTZ) keyboard layout detection and presets,
+  every binding rebindable, plus custom app launch shortcuts and built-in quick launches for your terminal
+  (<kbd>Win</kbd>+<kbd>Enter</kbd>), browser (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), file manager
+  (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>), colour picker (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>), screenshot
+  (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>), and MP4 screen recording (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>).
+  Press <kbd>Win</kbd>+<kbd>/</kbd> (<kbd>Win</kbd>+<kbd>-</kbd> on German layouts) to open the searchable shortcut reference.
+
+## Extensions
+
+Extend Winbar with custom bar chips, interactive native glass panels, pill toast notifications, and Start search commands
+without modifying the repository or binary.
+
+- **Folder-based & update-safe:** Extensions live in `%LOCALAPPDATA%\Winbar\extensions\<id>\` with a `manifest.toml`, any
+  runnable script or executable, and an auto-created `data\` folder (`WINBAR_EXT_DATA`). They sit outside the installer and
+  survive Winbar auto-updates.
+- **Bring your own language:** Winbar runs `.ps1` (PowerShell), `.py` (Python), `.js`/`.mjs` (Node.js), `.cmd`/`.bat`, or `.exe`
+  files out-of-process with a configurable timeout and no console window.
+- **Declarative JSON-UI:** Print JSON to `stdout` to render bar chips (label, detail, colour, progress bar, tooltip), native
+  Direct2D glass panels (`heading`, `text`, `stat`, `progress`, `row`, `buttons`, `input`, `divider`, and `empty` blocks), toast
+  notifications, and Start search actions/keywords.
+- **Hot-reload:** Saving changes to `manifest.toml` or a script reloads the extension automatically without restarting Winbar.
+- **Starter example & agent skill:** Check [`docs/examples/hello-extension`](docs/examples/hello-extension) for a working
+  template. Winbar also bundles and syncs [`skills/winbar-extension/SKILL.md`](skills/winbar-extension/SKILL.md) for coding
+  agents so you can describe what you want and have an agent build, test, and install an extension for you.
 
 ## What it does
 
@@ -47,6 +96,7 @@ The text in a picture can be copied, and a link becomes a QR code for your phone
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 A finished download can wait there in the same way, if you switch that on under *Settings → Notifications*.
+**Screen recording** (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>) starts or stops recording the focused monitor to MP4.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
@@ -56,6 +106,9 @@ its file is, or uninstalls it. One slip of the fingers does no harm, nor does Ru
 What you chose for the same letters before comes first. Pinned apps can be dragged into order, and onto one another to make a folder.
 Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
+
+**Web apps.** Create chromeless web app shortcuts directly in Winbar; they appear alongside your regular apps in Start and can be
+pinned to the bar.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
 
@@ -99,7 +152,14 @@ language is [a small change](CONTRIBUTING.md#languages).
 | Keys | |
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search; <kbd>→</kbd> at the end of what you typed reaches the buttons of the chosen result |
-| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>/</kbd> (<kbd>Win</kbd>+<kbd>-</kbd> on German) | searchable keyboard shortcuts reference |
+| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | switch workspace (when tiling is on), or focus that app on the bar (when tiling is off); with <kbd>Shift</kbd> or <kbd>Ctrl</kbd> move the focused window to that workspace, or open a new window of the app |
+| <kbd>Win</kbd>+arrows / <kbd>Shift</kbd>+arrows / <kbd>Ctrl</kbd>+arrows | focus tiled window / swap tiled window / resize split (crosses monitors) |
+| <kbd>Win</kbd>+<kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> / <kbd>J</kbd> / <kbd>R</kbd> / <kbd>T</kbd> | close / float / monocle / flip split / retile desktop / toggle tiling |
+| <kbd>Win</kbd>+<kbd>S</kbd> / <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Win</kbd>+<kbd>P</kbd> | toggle scratchpad / send window to scratchpad / pin window across workspaces |
+| <kbd>Win</kbd>+left-drag / <kbd>Win</kbd>+right-drag | swap tiled windows / resize split from anywhere on a tile |
+| <kbd>Win</kbd>+<kbd>Enter</kbd>, <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> / <kbd>F</kbd> | open terminal, browser, or file manager |
+| <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>S</kbd> / <kbd>R</kbd> | colour picker / screenshot / record focused monitor to MP4 |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
@@ -193,7 +253,6 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Winbar`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
-Coming from Smooth, the first start of Winbar brings its settings, to-dos and copied pictures along; the old folder stays.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.

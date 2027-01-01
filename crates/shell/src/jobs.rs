@@ -103,6 +103,10 @@ pub enum Msg {
     AppsChanged,
     /// Something was written in our own folder, by us or by somebody else.
     DataChanged,
+    /// Results of scanning `%LOCALAPPDATA%\Winbar\extensions`.
+    ExtensionsScanned(Vec<os::extensions::Discovered>),
+    /// Output returned from running a user extension process.
+    ExtensionOutput(String, Result<winbar_core::extensions::Payload, String>),
     /// What is pinned to the Windows taskbar.
     Pins(Vec<winbar_core::tasks::Shortcut>),
     Name(String, String),

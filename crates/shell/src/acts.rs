@@ -854,6 +854,46 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            Act::ExtReload => self.scan_extensions(),
+            Act::ExtRefresh(id) => self.run_extension(&id, None, None),
+            Act::ExtAction(id, act) => self.run_extension(&id, Some(act), None),
+            Act::ExtSubmit(id, act) => {
+                let value = self.st.draft(Field::ExtInput).to_string();
+                self.st.drafts.insert(Field::ExtInput, TextBox::default());
+                self.dirty |= topic::EDIT | topic::VIEW;
+                self.run_extension(&id, Some(act), Some(value));
+            }
+            Act::ExtToggle(id) => {
+                let was_enabled = self.st.cfg.extensions.is_enabled(&id);
+                let id_clone = id.clone();
+                self.set(move |c| {
+                    if was_enabled {
+                        if !c.extensions.disabled.iter().any(|d| d == &id_clone) {
+                            c.extensions.disabled.push(id_clone.clone());
+                        }
+                    } else {
+                        c.extensions.disabled.retain(|d| d != &id_clone);
+                    }
+                });
+                if !was_enabled {
+                    self.run_extension(&id, None, None);
+                }
+                self.dirty |= topic::VIEW | topic::APPS | topic::SEARCH;
+            }
+            Act::ExtOpenDir => {
+                if let Err(e) = winbar_platform::extensions::open_dir() {
+                    self.say(tr("Extensions"), &e);
+                }
+            }
+            Act::ExtSyncSkill => {
+                let n = crate::install::sync_extension_skill_now();
+                let msg = if n == 1 {
+                    "Synced winbar-extension skill to 1 coding agent folder".to_string()
+                } else {
+                    format!("Synced winbar-extension skill to {n} coding agent folders")
+                };
+                self.say(tr("Extensions"), &msg);
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -1118,6 +1158,11 @@ impl App {
                 }
             }
             Field::WebAppUrl => self.act(Act::CreateWebApp, self.keyboard()),
+            Field::ExtInput => {
+                if let Some((id, act)) = self.st.ext_input_action.clone() {
+                    self.act(Act::ExtSubmit(id, act), self.keyboard());
+                }
+            }
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

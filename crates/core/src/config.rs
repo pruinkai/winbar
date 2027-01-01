@@ -234,6 +234,7 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    Extensions,
 }
 
 impl Island {
@@ -253,6 +254,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Extensions,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
@@ -342,6 +344,20 @@ pub struct Config {
     pub tools: Tools,
     pub tiling: Tiling,
     pub webapps: Vec<WebApp>,
+    pub extensions: Extensions,
+}
+
+/// User extension configuration (enabled/disabled IDs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extensions {
+    pub disabled: Vec<String>,
+}
+
+impl Extensions {
+    pub fn is_enabled(&self, id: &str) -> bool {
+        !self.disabled.iter().any(|d| d == id)
+    }
 }
 
 /// A chromeless web app shortcut created through Winbar's Web App Creator.
@@ -1912,6 +1928,7 @@ impl Config {
             tools: section(&t, "tools"),
             tiling: section(&t, "tiling"),
             webapps: t.get("webapps").cloned().and_then(|v| v.try_into().ok()).unwrap_or_default(),
+            extensions: section(&t, "extensions"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {

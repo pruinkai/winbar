@@ -37,6 +37,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Extensions => (g::BOLT, tr("Extensions")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -329,6 +330,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Extensions => tr("Extensions"),
     }
 }
 
@@ -500,6 +502,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::Extensions => &[],
         Page::About => &["general.updates"],
     }
 }
@@ -537,7 +540,49 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Ai => ai(l),
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
+        Page::Extensions => extensions_page(l),
         Page::About => about(l),
+    }
+}
+
+fn extensions_page(l: &mut List) {
+    let st = l.ui.st;
+    l.section(tr("Extensions"));
+    l.note(tr("Drop extension folders (manifest.toml + script) into your Winbar extensions folder. They hot-reload automatically and survive app updates."));
+    l.button(
+        tr("Open extensions folder"),
+        &winbar_platform::extensions::dir().to_string_lossy(),
+        tr("Open"),
+        Act::ExtOpenDir,
+    );
+    l.button(tr("Reload extensions"), tr("Re-scan the extensions folder now"), tr("Reload"), Act::ExtReload);
+    l.button(
+        tr("Sync agent skill"),
+        tr("Install or update the bundled winbar-extension skill for your coding agents"),
+        tr("Sync"),
+        Act::ExtSyncSkill,
+    );
+    l.section(tr("Installed"));
+    if st.extensions.is_empty() {
+        l.note(tr("No extensions found yet. Ask your coding agent to build one with the winbar-extension skill, or copy docs/examples/hello-extension into the extensions folder."));
+        return;
+    }
+    for ext in &st.extensions {
+        let enabled = st.cfg.extensions.is_enabled(&ext.id);
+        let sub = if let Some(err) = &ext.error {
+            err.clone()
+        } else if !ext.manifest.description.is_empty() {
+            format!("v{} · {}", ext.manifest.version, ext.manifest.description)
+        } else {
+            format!("v{} · {}", ext.manifest.version, ext.id)
+        };
+        let open_w = 68.0;
+        if let Some(q) = l.row(&ext.manifest.name, &sub, open_w + 58.0) {
+            let tog_x = q.right() - 44.0;
+            let open_r = rect(tog_x - 10.0 - open_w, q.cy() - 15.0, open_w, 30.0);
+            l.ui.button(open_r, None, tr("Open"), Kind::Normal, Act::Open(What::Extension(ext.id.clone())));
+            l.ui.toggle(rect(tog_x, q.y, 44.0, q.h), 0.0, 16.0, enabled, &ext.manifest.name, Act::ExtToggle(ext.id.clone()));
+        }
     }
 }
 

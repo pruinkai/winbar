@@ -51,6 +51,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
             }
+            Island::Extensions => {
+                let n = st.extensions.iter().filter(|e| st.cfg.extensions.is_enabled(&e.id)).count().max(1);
+                (340.0, (PAD * 2.0 + 34.0 + n as f32 * 56.0 + 44.0).min(max))
+            }
             _ => (300.0, 200.0),
         },
         _ => (300.0, 200.0),
@@ -172,6 +176,38 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+        }
+        Island::Extensions => {
+            title(ui, &mut a, tr("Extensions"), "");
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(8.0);
+            ui.button(foot, None, tr("Manage extensions"), Kind::Normal, Act::Open(What::Settings(Page::Extensions)));
+            let enabled: Vec<_> = st.extensions.iter().filter(|e| st.cfg.extensions.is_enabled(&e.id)).collect();
+            if enabled.is_empty() {
+                ui.empty(a, g::BOLT, tr("No extensions enabled"), tr("Add extensions in Settings → Extensions"));
+            } else {
+                for ext in enabled {
+                    let r = a.cut_top(52.0).inset(0.0, 2.0);
+                    ui.card(r);
+                    ui.spot(r, &ext.manifest.name, 12.0, Act::Open(What::Extension(ext.id.clone())));
+                    let mut inner = r.inset(12.0, 0.0);
+                    let ic = inner.cut_left(28.0).center(26.0, 26.0);
+                    ui.p.icon(super::extensions::icon_glyph(&ext.manifest.icon), ic, 15.0, c.accent);
+                    inner.cut_left(8.0);
+                    let chip = ext.payload.as_ref().and_then(|p| p.bar.as_ref());
+                    if let Some(lbl) = chip.map(|b| b.label.as_str()).filter(|s| !s.is_empty()) {
+                        let lw = (ui.p.measure(lbl, 12.0, 600) + 10.0).min(inner.w * 0.4);
+                        ui.right(lbl, inner.cut_right(lw), 12.0, 600, c.text);
+                    }
+                    let sub = chip
+                        .map(|b| b.detail.as_str())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| ext.error.as_deref())
+                        .unwrap_or(&ext.manifest.description);
+                    ui.text(&ext.manifest.name, rect(inner.x, inner.y + 7.0, inner.w, 18.0), 13.0, 600, c.text);
+                    ui.text(sub, rect(inner.x, inner.y + 26.0, inner.w, 15.0), 11.5, 400, if ext.error.is_some() { c.bad } else { c.dim });
+                }
+            }
         }
         _ => {}
     }

@@ -1,0 +1,10 @@
+id = "hello-extension"
+name = "Hello Counter"
+version = "0.1.0"
+description = "Example Winbar extension demonstrating bar chips, stats, buttons, input, and toasts"
+author = "Winbar"
+icon = "bolt"
+command = "run.ps1"
+refresh_seconds = 60
+timeout_seconds = 10
+keyword = "hello"

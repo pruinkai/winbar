@@ -208,6 +208,25 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), winbar_core::APP, IconRef::Glyph(*glyph), tr("Command"), act.clone(), s - 30));
         }
     }
+    for ext in &st.extensions {
+        if !st.cfg.extensions.is_enabled(&ext.id) {
+            continue;
+        }
+        let kw_score = (!ext.manifest.keyword.is_empty()).then(|| score(&ext.manifest.keyword)).flatten();
+        let ext_score = score(&ext.manifest.name).max(kw_score).max((!ext.manifest.description.is_empty()).then(|| score(&ext.manifest.description).map(|s| s - 80)).flatten());
+        if let Some(s) = ext_score {
+            let sub = if ext.manifest.description.is_empty() { tr("Extension") } else { ext.manifest.description.as_str() };
+            v.push(hit(&ext.manifest.name, sub, IconRef::Glyph(crate::views::extensions::icon_glyph(&ext.manifest.icon)), tr("Extension"), Act::Open(What::Extension(ext.id.clone())), s - 25));
+        }
+        if let Some(payload) = &ext.payload {
+            for item in &payload.search {
+                if let Some(s) = score(&item.title).max((!item.subtitle.is_empty()).then(|| score(&item.subtitle).map(|x| x - 60)).flatten()) {
+                    let sub = if item.subtitle.is_empty() { ext.manifest.name.as_str() } else { item.subtitle.as_str() };
+                    v.push(hit(&item.title, sub, IconRef::Glyph(crate::views::extensions::icon_glyph(&ext.manifest.icon)), tr("Extension"), Act::ExtAction(ext.id.clone(), item.action.clone()), s - 20));
+                }
+            }
+        }
+    }
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
     let bare = q.get(..8).filter(|w| w.eq_ignore_ascii_case("windows ")).map(|w| q[w.len()..].trim_start());
     for (name, also, url, glyph) in PAGES {

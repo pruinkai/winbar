@@ -23,6 +23,8 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Winbar";
+const EXTENSION_SKILL: &str = include_str!("../../../skills/winbar-extension/SKILL.md");
+const SKILL_DIR_NAME: &str = "winbar-extension";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -130,6 +132,7 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
+    let _ = sync_extension_skill();
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
@@ -151,6 +154,7 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    let _ = sync_extension_skill();
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -171,6 +175,9 @@ pub fn uninstall() -> Done {
     }
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
+    if std::env::var_os("WINBAR_HOME").is_none() {
+        remove_skill_from_roots(&skill_targets());
+    }
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
@@ -343,9 +350,73 @@ pub fn claude_line() {
     println!("{out}");
 }
 
+fn skill_targets() -> Vec<PathBuf> {
+    let mut targets = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !targets.iter().any(|existing: &PathBuf| existing == &p) {
+            targets.push(p);
+        }
+    };
+    let profile = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(ref p) = profile {
+        push_unique(p.join(".agents").join("skills").join(SKILL_DIR_NAME));
+    }
+    let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| profile.as_ref().map(|p| p.join(".claude")));
+    if let Some(root) = claude.filter(|r| r.is_dir()) {
+        push_unique(root.join("skills").join(SKILL_DIR_NAME));
+    }
+    if let Some(ref p) = profile {
+        for agent in [".codex", ".cursor", ".windsurf"] {
+            let root = p.join(agent);
+            if root.is_dir() {
+                push_unique(root.join("skills").join(SKILL_DIR_NAME));
+            }
+        }
+    }
+    targets
+}
+
+fn sync_skill_to_roots(targets: &[PathBuf]) -> usize {
+    let mut count = 0;
+    for dir in targets {
+        let file = dir.join("SKILL.md");
+        if std::fs::read_to_string(&file).ok().as_deref() == Some(EXTENSION_SKILL) {
+            count += 1;
+            continue;
+        }
+        if std::fs::create_dir_all(dir).is_ok() && write_atomic(&file, EXTENSION_SKILL.as_bytes()).is_ok() {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn remove_skill_from_roots(targets: &[PathBuf]) {
+    for dir in targets {
+        let _ = std::fs::remove_file(dir.join("SKILL.md"));
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// Sync the bundled `winbar-extension` skill into detected coding agent folders, unless running in an isolated test home.
+pub fn sync_extension_skill() -> usize {
+    if std::env::var_os("WINBAR_HOME").is_some() || std::env::var_os("WINBAR_TEST").is_some() {
+        return 0;
+    }
+    sync_extension_skill_now()
+}
+
+/// Sync the bundled `winbar-extension` skill immediately (used by the manual button in Settings).
+pub fn sync_extension_skill_now() -> usize {
+    sync_skill_to_roots(&skill_targets())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{copy, remove_skill_from_roots, starts, sync_skill_to_roots, EXTENSION_SKILL};
     use std::path::Path;
 
     #[test]
@@ -369,5 +440,36 @@ mod tests {
         ] {
             assert_eq!(copy(own), None, "{own}");
         }
+    }
+    #[test]
+    fn syncs_and_removes_bundled_extension_skill() {
+        let base = std::env::temp_dir().join(format!("winbar-skill-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let t1 = base.join(".agents").join("skills").join("winbar-extension");
+        let t2 = base.join(".claude").join("skills").join("winbar-extension");
+        let targets = vec![t1.clone(), t2.clone()];
+
+        assert_eq!(sync_skill_to_roots(&targets), 2);
+        assert_eq!(std::fs::read_to_string(t1.join("SKILL.md")).unwrap(), EXTENSION_SKILL);
+        assert_eq!(std::fs::read_to_string(t2.join("SKILL.md")).unwrap(), EXTENSION_SKILL);
+
+        // Overwrites stale content on re-sync.
+        std::fs::write(t1.join("SKILL.md"), "outdated").unwrap();
+        assert_eq!(sync_skill_to_roots(&targets), 2);
+        assert_eq!(std::fs::read_to_string(t1.join("SKILL.md")).unwrap(), EXTENSION_SKILL);
+
+        // Removes SKILL.md and empty skill directory cleanly.
+        remove_skill_from_roots(&targets);
+        assert!(!t1.exists());
+        assert!(!t2.exists());
+
+        // Leaves directory behind if user added another file inside it.
+        assert_eq!(sync_skill_to_roots(&[t1.clone()]), 1);
+        std::fs::write(t1.join("extra.txt"), "keep").unwrap();
+        remove_skill_from_roots(&[t1.clone()]);
+        assert!(!t1.join("SKILL.md").exists());
+        assert!(t1.join("extra.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -45,6 +45,8 @@ pub enum What {
     Shortcuts,
     /// Omarchy-style chromeless Web App Creator.
     WebApps,
+    /// Native glass panel for a user extension (`%LOCALAPPDATA%\Winbar\extensions\<id>`).
+    Extension(String),
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -153,11 +155,28 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Extensions,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Tiling, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 16] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Tiling,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::Extensions,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,6 +218,7 @@ pub enum Field {
     ShortcutAppSearch,
     WebAppName,
     WebAppUrl,
+    ExtInput,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -427,6 +447,13 @@ pub enum Act {
     LaunchWebApp(usize),
     RefreshWebAppIcon(usize),
     DeleteWebApp(usize),
+    ExtReload,
+    ExtRefresh(String),
+    ExtAction(String, String),
+    ExtSubmit(String, String),
+    ExtToggle(String),
+    ExtOpenDir,
+    ExtSyncSkill,
     Quit,
     RestartExplorer,
 }
@@ -829,8 +856,29 @@ pub struct State {
     /// This is the copy that `--install` made.
     pub installed: bool,
     pub german_keyboard: bool,
+    /// Discovered user extensions and their latest JSON-UI payloads.
+    pub extensions: Vec<ExtState>,
+    /// `(ext_id, action)` currently bound to `Field::ExtInput` when Enter is pressed.
+    pub ext_input_action: Option<(String, String)>,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+}
+
+#[derive(Clone, Debug)]
+pub struct ExtState {
+    pub id: String,
+    pub dir: std::path::PathBuf,
+    pub manifest: winbar_core::extensions::Manifest,
+    pub payload: Option<winbar_core::extensions::Payload>,
+    pub error: Option<String>,
+    pub loading: bool,
+    pub last_run: Option<Instant>,
+}
+
+impl ExtState {
+    pub fn as_discovered(&self) -> os::extensions::Discovered {
+        os::extensions::Discovered { id: self.id.clone(), dir: self.dir.clone(), manifest: self.manifest.clone() }
+    }
 }
 
 /// A screen, as the settings list it.
@@ -1015,6 +1063,8 @@ impl State {
             autostart: false,
             installed: false,
             german_keyboard: false,
+            extensions: vec![],
+            ext_input_action: None,
             settings_at: (0.0, 0.0),
         }
     }

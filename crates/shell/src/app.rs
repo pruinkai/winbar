@@ -626,6 +626,12 @@ impl App {
         a.watch_sources();
         a.refresh_apps();
         a.backfill_webapp_icons();
+        a.scan_extensions();
+        if !run.hands_off {
+            util::thread("skill-sync", || {
+                let _ = crate::install::sync_extension_skill();
+            });
+        }
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
         a.power();
@@ -939,6 +945,7 @@ impl App {
                         self.later(Tick::Github, 0);
                     }
                 }
+                self.refresh_due_extensions();
                 self.power();
                 self.look_at_keyboard();
                 self.screen_time();
@@ -1869,7 +1876,63 @@ impl App {
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
             // Whoever writes may not be done yet.
-            Msg::DataChanged => self.after(Tick::Reread, 300),
+            Msg::DataChanged => {
+                self.after(Tick::Reread, 300);
+                self.scan_extensions();
+            }
+            Msg::ExtensionsScanned(found) => {
+                let mut prev: HashMap<String, ExtState> = self.st.extensions.drain(..).map(|e| (e.id.clone(), e)).collect();
+                let mut to_run = Vec::new();
+                for d in found {
+                    let enabled = self.st.cfg.extensions.is_enabled(&d.id);
+                    let entry = if let Some(mut old) = prev.remove(&d.id) {
+                        old.dir = d.dir;
+                        old.manifest = d.manifest;
+                        old
+                    } else {
+                        ExtState { id: d.id, dir: d.dir, manifest: d.manifest, payload: None, error: None, loading: false, last_run: None }
+                    };
+                    if enabled && entry.payload.is_none() && !entry.loading && entry.manifest.refresh_seconds > 0 {
+                        to_run.push(entry.id.clone());
+                    }
+                    self.st.extensions.push(entry);
+                }
+                for id in to_run {
+                    self.run_extension(&id, None, None);
+                }
+                self.dirty |= topic::VIEW | topic::APPS | topic::SEARCH;
+            }
+            Msg::ExtensionOutput(id, res) => {
+                let mut toast = None;
+                let mut input_act = None;
+                if let Some(ext) = self.st.extensions.iter_mut().find(|e| e.id == id) {
+                    ext.loading = false;
+                    ext.last_run = Some(Instant::now());
+                    match res {
+                        Ok(payload) => {
+                            toast = payload.toast.clone();
+                            input_act = payload.panel.as_ref().and_then(|pv| {
+                                pv.blocks.iter().find_map(|b| match b {
+                                    winbar_core::extensions::Block::Input { action, .. } => Some((ext.id.clone(), action.clone())),
+                                    _ => None,
+                                })
+                            });
+                            ext.payload = Some(payload);
+                            ext.error = None;
+                        }
+                        Err(err) => {
+                            ext.error = Some(err);
+                        }
+                    }
+                }
+                if self.panel() == Some(&What::Extension(id)) && input_act.is_some() {
+                    self.st.ext_input_action = input_act;
+                }
+                if let Some(t) = toast {
+                    self.say(&t.title, &t.body);
+                }
+                self.dirty |= topic::VIEW | topic::APPS | topic::SEARCH | topic::PILL;
+            }
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
@@ -3261,6 +3324,21 @@ impl App {
                 self.set_field(Some(Field::WebAppName));
                 self.backfill_webapp_icons();
             }
+            What::Extension(id) => {
+                self.st.drafts.insert(Field::ExtInput, TextBox::default());
+                self.st.ext_input_action = self.st.extensions.iter().find(|e| e.id == *id).and_then(|e| {
+                    e.payload.as_ref()?.panel.as_ref()?.blocks.iter().find_map(|b| match b {
+                        winbar_core::extensions::Block::Input { action, .. } => Some((e.id.clone(), action.clone())),
+                        _ => None,
+                    })
+                });
+                let stale = self.st.extensions.iter().find(|e| e.id == *id).is_some_and(|e| {
+                    e.payload.is_none() || (e.manifest.refresh_seconds > 0 && e.last_run.is_none_or(|t| t.elapsed().as_secs() >= e.manifest.refresh_seconds))
+                });
+                if stale && self.st.cfg.extensions.is_enabled(id) {
+                    self.run_extension(id, None, None);
+                }
+            }
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
@@ -4147,6 +4225,47 @@ impl App {
         if let Some(c) = Config::changed(&text) {
             self.set(|now| *now = c);
             self.unsaved.config = false;
+        }
+    }
+
+    pub fn scan_extensions(&mut self) {
+        let link = self.link.clone();
+        util::thread("ext-scan", move || {
+            link.send(Msg::ExtensionsScanned(os::extensions::scan()));
+        });
+    }
+
+    pub fn run_extension(&mut self, id: &str, action: Option<String>, value: Option<String>) {
+        let Some(ext) = self.st.extensions.iter_mut().find(|e| e.id == id) else { return };
+        if ext.loading {
+            return;
+        }
+        ext.loading = true;
+        let discovered = ext.as_discovered();
+        let id_owned = id.to_string();
+        let link = self.link.clone();
+        self.dirty |= topic::VIEW;
+        util::thread("ext-run", move || {
+            let res = os::extensions::run(&discovered, action.as_deref(), value.as_deref());
+            link.send(Msg::ExtensionOutput(id_owned, res));
+        });
+    }
+
+    fn refresh_due_extensions(&mut self) {
+        let due: Vec<String> = self
+            .st
+            .extensions
+            .iter()
+            .filter(|e| {
+                self.st.cfg.extensions.is_enabled(&e.id)
+                    && !e.loading
+                    && e.manifest.refresh_seconds > 0
+                    && e.last_run.is_none_or(|t| t.elapsed().as_secs() >= e.manifest.refresh_seconds)
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        for id in due {
+            self.run_extension(&id, None, None);
         }
     }
 

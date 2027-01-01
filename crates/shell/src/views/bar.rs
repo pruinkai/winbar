@@ -148,6 +148,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Extensions => primary_ext(st).and_then(|e| e.payload.as_ref()?.bar.as_ref()?.tooltip.clone().or_else(|| Some(e.manifest.name.clone()))),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -234,6 +235,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 }
 
 /// Islands that are one big button: what they are called and what they open.
+fn primary_ext(st: &State) -> Option<&ExtState> {
+    st.extensions
+        .iter()
+        .find(|e| st.cfg.extensions.is_enabled(&e.id) && e.payload.as_ref().is_some_and(|p| p.bar.is_some()))
+        .or_else(|| st.extensions.iter().find(|e| st.cfg.extensions.is_enabled(&e.id)))
+}
+
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
@@ -261,6 +269,13 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Extensions => {
+            let enabled: Vec<_> = st.extensions.iter().filter(|e| st.cfg.extensions.is_enabled(&e.id)).collect();
+            match enabled.as_slice() {
+                [only] => Some((only.manifest.name.clone(), Act::Toggle(What::Extension(only.id.clone())))),
+                _ => w("Extensions"),
+            }
+        }
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -636,6 +651,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Extensions => {
+            if let Some(ext) = primary_ext(st) {
+                let chip = ext.payload.as_ref().and_then(|p| p.bar.as_ref());
+                let glyph = super::extensions::icon_glyph(&ext.manifest.icon);
+                let col = chip.and_then(|b| b.color.as_deref()).and_then(|s| Color::parse(s.trim())).unwrap_or(c.accent);
+                let text = chip.map(|b| b.label.as_str()).filter(|s| !s.is_empty()).unwrap_or(&ext.manifest.name);
+                f.gap(10.0);
+                f.add(18.0, |ui, r| ui.p.icon(glyph, r, 15.0, col));
+                if !f.down && !text.is_empty() {
+                    f.gap(6.0);
+                    f.text(text, 12.5, 600, c.text);
+                }
+                f.gap(10.0);
+            } else {
+                f.add(H, |ui, r| ui.p.icon(g::BOLT, r, 16.0, c.dim));
+            }
+            return;
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

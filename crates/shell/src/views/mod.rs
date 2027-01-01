@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod extensions;
 pub mod home;
 pub mod marks;
 pub mod menu;
@@ -70,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Shortcuts => tr("Keyboard shortcuts").into(),
         What::WebApps => tr("Web apps").into(),
+        What::Extension(id) => st.extensions.iter().find(|e| e.id == *id).map_or_else(|| tr("Extension").into(), |e| e.manifest.name.clone()),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -99,6 +101,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
+        What::Island(I::Extensions) => VIEW | PILL,
         What::Island(I::Desktops) => APPS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
@@ -120,6 +123,7 @@ pub fn topics(w: &What) -> u32 {
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shortcuts => VIEW | EDIT,
         What::WebApps => VIEW | EDIT | ICONS,
+        What::Extension(_) => VIEW | EDIT,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -218,6 +222,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shortcuts => shortcuts::size(ctx),
         What::WebApps => webapps::size(ctx),
+        What::Extension(id) => extensions::size(st, ctx, id),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -266,6 +271,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Clips => clips::draw(ui),
         What::Shortcuts => shortcuts::draw(ui),
         What::WebApps => webapps::draw(ui),
+        What::Extension(id) => extensions::draw(ui, id),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -297,6 +303,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Clips => clips::body(ui),
         What::Shortcuts => shortcuts::body(ui),
         What::WebApps => webapps::body(ui),
+        What::Extension(id) => extensions::body(ui, id),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
